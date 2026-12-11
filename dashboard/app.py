@@ -21,11 +21,11 @@ if tuning_df.empty:
     st.stop()
 
 gpu_name = tuning_df["gpu_name"].iloc[0]
-cc = tuning_df["compute_capability"].iloc[0]
+cc = str(tuning_df["compute_capability"].iloc[0]).replace(".", "")
 valid_df = tuning_df[tuning_df["valid"] == 1].copy()
 
 col1, col2, col3, col4 = st.columns(4)
-col1.metric("Target GPU", f"{gpu_name} (sm_{cc.replace('.', '')
+col1.metric("Target GPU", f"{gpu_name} (sm_{cc})")
 col2.metric("Total Tuning Trials", f"{len(tuning_df)}")
 col3.metric("Valid Configurations", f"{len(valid_df)} ({100*len(valid_df)/len(tuning_df):.1f}%)")
 col4.metric("Unique Shapes Tuned", f"{valid_df[['operator', 'M', 'N', 'K']].drop_duplicates().shape[0]}")
