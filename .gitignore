@@ -1,0 +1,7 @@
+﻿.venv/
+__pycache__/
+*.pyc
+.triton/
+build/
+dist/
+*.egg-info/
