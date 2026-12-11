@@ -1,67 +1,86 @@
 ﻿import numpy as np
+from collections import defaultdict
 from xgboost import XGBRegressor
 from typing import List, Dict, Any
 
 def featurize_candidate(operator: str, M: int, N: int, K: int, cfg: Dict[str, Any]) -> List[float]:
-    """
-    Converts (workload shape + kernel configuration) into hardware-aware features
-    so the surrogate model generalizes across different matrix/tensor sizes.
-    """
     warps = cfg["num_warps"]
     stages = cfg["num_stages"]
 
     if operator == "GEMM":
         bm, bn, bk, gm = cfg["BLOCK_M"], cfg["BLOCK_N"], cfg["BLOCK_K"], cfg["GROUP_M"]
         flops = 2.0 * M * N * K
-        bytes_moved = 2.0 * (M * K + K * N + M * N)  # FP16 = 2 bytes
+        bytes_moved = 2.0 * (M * K + K * N + M * N)
         arith_intensity = flops / max(bytes_moved, 1.0)
 
         tiles_m = np.ceil(M / bm)
         tiles_n = np.ceil(N / bn)
         total_blocks = tiles_m * tiles_n
+        sm_waves = total_blocks / 36.0
+        wave_efficiency = sm_waves / np.ceil(sm_waves)
+
         pad_efficiency = (M * N) / (tiles_m * bm * tiles_n * bn)
+        k_iters = np.ceil(K / bk)
+        k_pad_eff = K / (k_iters * bk)
         smem_bytes = (bm * bk + bk * bn) * 2 * stages
         tile_area = bm * bn
+        aspect_mismatch = abs(np.log2(max(M, 1) / max(N, 1)) - np.log2(bm / bn))
 
         return [
             np.log2(max(M, 1)), np.log2(max(N, 1)), np.log2(max(K, 1)),
             arith_intensity,
             bm, bn, bk, gm, warps, stages,
-            total_blocks, pad_efficiency, smem_bytes, tile_area
+            total_blocks, wave_efficiency, pad_efficiency, k_pad_eff,
+            smem_bytes, tile_area, aspect_mismatch
         ]
     else:
-        # Softmax / LayerNorm features
         min_block = cfg["MIN_BLOCK"]
         total_elems = M * N
         pad_efficiency = N / max(min_block, N)
         return [
             np.log2(max(M, 1)), np.log2(max(N, 1)),
-            total_elems,
-            min_block, warps, stages,
-            pad_efficiency
+            total_elems, min_block, warps, stages, pad_efficiency
         ]
 
 class PerformancePredictor:
     def __init__(self, operator: str = "GEMM"):
         self.operator = operator
         self.model = XGBRegressor(
-            n_estimators=150,
-            max_depth=5,
-            learning_rate=0.08,
-            subsample=0.85,
-            colsample_bytree=0.85,
+            n_estimators=200,
+            max_depth=4,
+            learning_rate=0.06,
+            subsample=0.8,
+            colsample_bytree=0.8,
+            reg_lambda=2.0,
             random_state=42
         )
         self.is_trained = False
 
+    def prepare_normalized_dataset(self, records: List[Dict[str, Any]]):
+        shape_peaks = defaultdict(float)
+        for r in records:
+            key = (r["M"], r["N"], r["K"])
+            if r["throughput"] > shape_peaks[key]:
+                shape_peaks[key] = r["throughput"]
+
+        X, y, groups = [], [], []
+        shape_to_id = {}
+        for r in records:
+            key = (r["M"], r["N"], r["K"])
+            if key not in shape_to_id:
+                shape_to_id[key] = len(shape_to_id)
+            peak = max(shape_peaks[key], 1e-6)
+            X.append(featurize_candidate(self.operator, r["M"], r["N"], r["K"], r["config"]))
+            y.append(r["throughput"] / peak)
+            groups.append(shape_to_id[key])
+
+        return np.array(X, dtype=np.float32), np.array(y, dtype=np.float32), np.array(groups)
+
     def fit(self, records: List[Dict[str, Any]]) -> bool:
         if len(records) < 15:
             return False
-        X, y = [], []
-        for r in records:
-            X.append(featurize_candidate(self.operator, r["M"], r["N"], r["K"], r["config"]))
-            y.append(r["throughput"])
-        self.model.fit(np.array(X, dtype=np.float32), np.array(y, dtype=np.float32))
+        X, y, _ = self.prepare_normalized_dataset(records)
+        self.model.fit(X, y)
         self.is_trained = True
         return True
 
