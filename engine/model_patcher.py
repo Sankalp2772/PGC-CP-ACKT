@@ -109,3 +109,47 @@ def patch_model_with_tuned_kernels(
             patched_count += 1
 
     return patched_count
+
+
+class CUDAGraphWrapper:
+    """Captures a patched PyTorch model forward pass into a CUDA Graph to eliminate Python launch overhead."""
+
+    def __init__(self, model: nn.Module, static_inputs: Any, warmup_iters: int = 3):
+        self.model = model
+        self.is_dict = isinstance(static_inputs, dict)
+        self.static_inputs = (
+            {k: v.clone() for k, v in static_inputs.items()}
+            if self.is_dict
+            else static_inputs.clone()
+        )
+        self.graph = torch.cuda.CUDAGraph()
+        self.static_output = None
+        self._capture(warmup_iters)
+
+    def _run_model(self):
+        with torch.no_grad():
+            if self.is_dict:
+                return self.model(**self.static_inputs)
+            return self.model(self.static_inputs)
+
+    def _capture(self, warmup_iters: int):
+        s = torch.cuda.Stream()
+        s.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(s):
+            for _ in range(warmup_iters):
+                _ = self._run_model()
+        torch.cuda.current_stream().wait_stream(s)
+
+        with torch.cuda.graph(self.graph):
+            self.static_output = self._run_model()
+        torch.cuda.synchronize()
+
+    def __call__(self, inputs: Any = None):
+        if inputs is not None:
+            if self.is_dict:
+                for k, v in inputs.items():
+                    self.static_inputs[k].copy_(v)
+            else:
+                self.static_inputs.copy_(inputs)
+        self.graph.replay()
+        return self.static_output

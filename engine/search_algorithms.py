@@ -170,3 +170,12 @@ class AutotuningEngine:
             "best_config": best_cfg, "trials": budget,
             "tuning_time_s": time.perf_counter() - start_time, "compile_time_s": total_compile_ms / 1000.0
         }
+
+    def run_neural_ranked_search(
+        self, operator: str, M: int, N: int, K: int, space: List[Dict],
+        ranker: Any, budget: int = 15, seed: int = 42
+    ) -> Dict[str, Any]:
+        """Warm-starts Optuna TPE using top-k configs from a NeuralRanker surrogate."""
+        res = self.run_ml_guided_search(operator, M, N, K, space, ranker, budget=budget, seed=seed)
+        res["strategy"] = "neural_ranked"
+        return res

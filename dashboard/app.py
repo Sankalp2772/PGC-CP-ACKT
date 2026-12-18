@@ -191,6 +191,52 @@ with tab_live:
         ax_live.grid(True, linestyle="--", alpha=0.4)
         st.pyplot(fig_live)
 
+        # Show Best Discovered GPU Kernel Configuration
+        st.markdown("#### Best Discovered GPU Kernel Configuration")
+        if op_type == "GEMM":
+            cfg_cols = [c for c in ["block_m", "block_n", "block_k", "group_m", "num_warps", "num_stages"] if c in best_row.index and pd.notna(best_row[c])]
+        else:
+            cfg_cols = [c for c in ["block_size", "num_warps"] if c in best_row.index and pd.notna(best_row[c])]
+        if cfg_cols:
+            cfg_str = " | ".join([f"`{c.upper()}={int(best_row[c])}`" for c in cfg_cols])
+            st.success(f"**Optimal Kernel Config:** {cfg_str}")
+
+        # GPU Kernel Allocation & Hardware Mapping
+        st.markdown("#### GPU Kernel Allocation & Hardware Mapping")
+        if op_type == "GEMM":
+            bm = int(best_row["block_m"]) if "block_m" in best_row and pd.notna(best_row["block_m"]) else 64
+            bn = int(best_row["block_n"]) if "block_n" in best_row and pd.notna(best_row["block_n"]) else 64
+            bk = int(best_row["block_k"]) if "block_k" in best_row and pd.notna(best_row["block_k"]) else 32
+            nw = int(best_row["num_warps"]) if "num_warps" in best_row and pd.notna(best_row["num_warps"]) else 4
+            grid_m = int(np.ceil(M / bm))
+            grid_n = int(np.ceil(N / bn))
+            total_blocks = grid_m * grid_n
+            threads_per_block = nw * 32
+            smem_kb = ((bm * bk + bk * bn) * 2) / 1024.0
+
+            g1, g2, g3, g4 = st.columns(4)
+            g1.metric("CUDA Grid (Blocks)", f"{grid_m} x {grid_n} = {total_blocks:,}")
+            g2.metric("Threads / Block", f"{threads_per_block} ({nw} warps)")
+            g3.metric("Total Parallel Threads", f"{total_blocks * threads_per_block:,}")
+            g4.metric("Shared Mem / Block", f"{smem_kb:.1f} KB (FP16)")
+
+            st.caption(
+                f"Output matrix ({M} x {N}) is partitioned into {total_blocks:,} parallel GPU thread blocks of size "
+                f"({bm} x {bn}), each looping {int(np.ceil(K / bk))} times along K={K} with {bk}-element tiles in SRAM."
+            )
+        else:
+            bs = int(best_row["block_size"]) if "block_size" in best_row and pd.notna(best_row["block_size"]) else 1024
+            nw = int(best_row["num_warps"]) if "num_warps" in best_row and pd.notna(best_row["num_warps"]) else 4
+            threads_per_block = nw * 32
+            g1, g2, g3 = st.columns(3)
+            g1.metric("CUDA Grid (Row Blocks)", f"{M:,} blocks")
+            g2.metric("Threads / Block", f"{threads_per_block} ({nw} warps)")
+            g3.metric("SRAM Tile Width", f"{bs} elements")
+
+        with st.expander("View Trial-by-Trial Kernel Configurations Tested"):
+            show_cols = [c for c in ["trial_index", "block_m", "block_n", "block_k", "group_m", "block_size", "num_warps", "num_stages", "latency_ms", "throughput_metric"] if c in sample_df.columns]
+            st.dataframe(sample_df[show_cols], use_container_width=True)
+
         # Step 4: Selective Patching Decision
         st.markdown("### Step 4: Selective Model Patcher Decision (M7)")
         if speedup >= patch_threshold:

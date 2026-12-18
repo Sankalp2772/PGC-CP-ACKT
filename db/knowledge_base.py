@@ -18,6 +18,9 @@ class TuningRecord:
     latency_ms: float
     throughput_metric: float  # TFLOPS for GEMM, GB/s for memory-bound ops
     valid: bool
+    sm_count: int = 0
+    l2_cache_mb: float = 0.0
+    mem_bw_gbps: float = 0.0
 
 class KnowledgeBase:
     def __init__(self, db_path: str = "pgc_autotuner.db"):
@@ -59,9 +62,22 @@ class KnowledgeBase:
                     latency_ms REAL,
                     throughput_metric REAL,
                     valid INTEGER,
+                    sm_count INTEGER DEFAULT 0,
+                    l2_cache_mb REAL DEFAULT 0.0,
+                    mem_bw_gbps REAL DEFAULT 0.0,
                     timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            existing_cols = {
+                row[1] for row in self.conn.execute("PRAGMA table_info(tuning_records)").fetchall()
+            }
+            for col_name, col_def in [
+                ("sm_count", "INTEGER DEFAULT 0"),
+                ("l2_cache_mb", "REAL DEFAULT 0.0"),
+                ("mem_bw_gbps", "REAL DEFAULT 0.0"),
+            ]:
+                if col_name not in existing_cols:
+                    self.conn.execute(f"ALTER TABLE tuning_records ADD COLUMN {col_name} {col_def}")
             self.conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_tuning_shape
                 ON tuning_records(operator, M, N, K, dtype)
