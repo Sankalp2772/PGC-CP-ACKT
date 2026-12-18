@@ -3,7 +3,7 @@ from collections import defaultdict
 from xgboost import XGBRegressor
 from typing import List, Dict, Any
 
-def featurize_candidate(operator: str, M: int, N: int, K: int, cfg: Dict[str, Any]) -> List[float]:
+def featurize_candidate(operator: str, M: int, N: int, K: int, cfg: Dict[str, Any], sm_count: int = 36) -> List[float]:
     warps = cfg["num_warps"]
     stages = cfg["num_stages"]
 
@@ -16,7 +16,7 @@ def featurize_candidate(operator: str, M: int, N: int, K: int, cfg: Dict[str, An
         tiles_m = np.ceil(M / bm)
         tiles_n = np.ceil(N / bn)
         total_blocks = tiles_m * tiles_n
-        sm_waves = total_blocks / 36.0
+        sm_waves = total_blocks / float(max(sm_count, 1))
         wave_efficiency = sm_waves / np.ceil(sm_waves)
 
         pad_efficiency = (M * N) / (tiles_m * bm * tiles_n * bn)
@@ -96,3 +96,17 @@ class PerformancePredictor:
         preds = self.predict_scores(M, N, K, candidates)
         scored = sorted(zip(preds, candidates), key=lambda pair: pair[0], reverse=True)
         return [cfg for _, cfg in scored]
+
+
+def prune_by_hardware_limits(
+    space: List[Dict[str, Any]], max_smem_bytes: int = 101376, dtype_bytes: int = 2
+) -> List[Dict[str, Any]]:
+    """Analytically discard GEMM configs whose shared-memory footprint exceeds hardware limits before JIT."""
+    pruned = []
+    for cfg in space:
+        bm, bn, bk = cfg.get("BLOCK_M", 64), cfg.get("BLOCK_N", 64), cfg.get("BLOCK_K", 32)
+        stages = cfg.get("num_stages", 2)
+        smem = (bm * bk + bk * bn) * dtype_bytes * stages
+        if smem <= max_smem_bytes:
+            pruned.append(cfg)
+    return pruned
