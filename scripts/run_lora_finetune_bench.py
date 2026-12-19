@@ -3,7 +3,7 @@ import time
 import torch
 import torch.nn as nn
 from db.knowledge_base import KnowledgeBase
-from engine.model_patcher import selectively_patch_model
+from engine.model_patcher import patch_model_with_tuned_kernels
 
 
 class LoRALinear(nn.Module):
@@ -88,7 +88,7 @@ def main():
 
     kb = KnowledgeBase("pgc_autotuner.db")
     tuned_model = make_model()
-    patched = selectively_patch_model(tuned_model, x, kb, min_speedup=1.05, dtype=torch.float16)
+    patched = patch_model_with_tuned_kernels(tuned_model, x, kb, min_speedup=1.05, dtype=torch.float16)
     inject_lora(tuned_model, r=8)
     tuned_ms, tuned_sps, tuned_mem = benchmark_training_steps(tuned_model, x, target)
 
