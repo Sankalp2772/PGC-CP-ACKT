@@ -103,6 +103,7 @@ class MultiGPUTuner:
 
         return {
             "strategy": f"multi_gpu_{self.num_gpus}x",
+            "multi_gpu_mode": "multi-GPU" if self.num_gpus > 1 else "single-GPU",
             "num_gpus": self.num_gpus,
             "best_latency_ms": best_lat,
             "best_throughput": best_tput,
@@ -110,3 +111,66 @@ class MultiGPUTuner:
             "trials": len(all_results),
             "tuning_time_s": time.perf_counter() - start_time,
         }
+
+
+def run_independent_per_gpu_tuning(
+    kb: KnowledgeBase,
+    operator: str,
+    M: int,
+    N: int,
+    K: int,
+    candidates: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    Tune independently on every available GPU, preserving GPU identity on every result.
+    Works cleanly when only 1 GPU is present (labelled 'single-GPU').
+    """
+    from profiler.baseline_profiler import collect_gpu_hardware_info
+
+    avail = torch.cuda.device_count() if torch.cuda.is_available() else 0
+    if avail == 0:
+        hw = collect_gpu_hardware_info(0)
+        return {
+            "multi_gpu_mode": "single-GPU",
+            "gpu_count": 0,
+            "per_gpu": [{"hardware": hw.model_dump(), "status": "cpu_simulation_no_cuda"}],
+        }
+
+    mode = "multi-GPU" if avail > 1 else "single-GPU"
+    per_gpu_results = []
+    for gpu_id in range(avail):
+        hw = collect_gpu_hardware_info(gpu_id)
+        torch.cuda.set_device(gpu_id)
+        benchmarker = KernelBenchmarker(warmup_iters=5, bench_iters=15)
+        best_lat, best_tput, best_cfg = float("inf"), 0.0, None
+        for idx, cfg in enumerate(candidates):
+            valid, lat, tput, _ = benchmarker.evaluate_candidate(operator, M, N, K, cfg)
+            kb.insert_tuning_record(TuningRecord(
+                gpu_name=hw.gpu_name,
+                compute_capability=hw.compute_capability,
+                operator=operator,
+                M=M, N=N, K=K, dtype="float16",
+                config_json=json.dumps(cfg),
+                search_strategy=f"per_gpu_{mode}",
+                trial_index=idx,
+                latency_ms=lat,
+                throughput_metric=tput,
+                valid=valid,
+                sm_count=hw.sm_count,
+                l2_cache_mb=(hw.l2_cache_size_bytes or 0) / (1024.0 * 1024.0),
+            ))
+            if valid and lat < best_lat:
+                best_lat, best_tput, best_cfg = lat, tput, cfg
+        per_gpu_results.append({
+            "hardware": hw.model_dump(),
+            "best_latency_ms": best_lat if best_lat < float("inf") else None,
+            "best_throughput": best_tput,
+            "best_config": best_cfg,
+            "trials": len(candidates),
+        })
+
+    return {
+        "multi_gpu_mode": mode,
+        "gpu_count": avail,
+        "per_gpu": per_gpu_results,
+    }

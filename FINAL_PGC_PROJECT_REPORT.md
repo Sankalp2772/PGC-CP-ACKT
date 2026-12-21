@@ -87,3 +87,50 @@ This project demonstrated an end-to-end workload-aware CUDA/Triton kernel autotu
 3. Zheng, L., et al. (2020). *Ansor: Generating High-Performance Tensor Programs for Deep Learning*. OSDI.
 4. Dao, T., et al. (2022). *FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness*. NeurIPS.
 5. Shao, J., et al. (2022). *Tensor Program Optimization with Probabilistic Programs*. NeurIPS.
+
+---
+
+## 11. Extended Research Architecture & Methodology (PGC-CP-ACKT v2)
+
+### 11.1 Research Problem & Why Existing cuBLAS Is the Baseline
+Deep learning models execute sequences of linear, convolutional, normalization, softmax, and attention operators. Vendor libraries such as **cuBLAS** and **cuDNN** are highly optimized baselines for standard dense shapes, making them the mandatory reference point. However, irregular shapes (e.g. tall-skinny `200704×96×16` in MobileNetV2) or unfused epilogues (`GEMM + Bias + GELU`) can leave memory bandwidth or tensor-core occupancy underutilized.
+
+### 11.2 CUDA vs. Triton & Parallel Execution Model
+- **CUDA C++ (`gpu_kernels/cuda_cpp_gemm.py`):** Explicit thread-block, shared-memory, and `__syncthreads()` management.
+- **Triton (`gpu_kernels/triton_*.py`):** Block-level SPMD programming where each program instance maps to a CTA (thread block) on a Streaming Multiprocessor (SM). Within each block, `num_warps` warps (32 threads/warp) execute `tl.dot` tensor-core / SIMT instructions, while `num_stages` controls software-pipelined async global-to-shared-memory prefetching.
+
+```mermaid
+flowchart TD
+    G["Grid of Triton Programs (pid_m, pid_n)"] --> SM["Scheduled across GPU SMs"]
+    SM --> CTA["Thread Block: BLOCK_M × BLOCK_N output tile"]
+    CTA --> W["num_warps × 32 threads"]
+    CTA --> SMEM["Shared Memory: 2 × BLOCK_K × (BLOCK_M + BLOCK_N) × num_stages"]
+```
+
+### 11.3 AI Workload Definition, Extraction, & Kernel Search Space
+Workloads are extracted via PyTorch forward hooks (`profiler/model_workload_extractor.py`) into typed `ExtractedOperatorRecord` objects:
+- **Transformer linear layers:** `M = batch_size × sequence_length`, `K = input_features`, `N = output_features`.
+- **Convolution layers:** `batch_size`, `channels`, `height`, `width`, `kernel_size`, `stride`, `padding`, `groups`, and equivalent `im2col` GEMM dimensions.
+- **Search spaces:** GEMM (`BLOCK_M`, `BLOCK_N`, `BLOCK_K`, `GROUP_M`, `num_warps`, `num_stages` with shared-memory pruning), Softmax/LayerNorm (`MIN_BLOCK`, `num_warps`, `num_stages`), FlashAttention (`BLOCK_M`, `BLOCK_N`, `num_warps`, `num_stages`).
+
+### 11.4 Correctness Validation & Benchmark Methodology
+Every candidate kernel is compiled and validated (`torch.allclose` against PyTorch/FP64 reference) before timing. Search and confirmation passes are strictly separated (`engine/tuning_pipeline.py`), recording cold-start time, compile time, warmup, L2-flushed CUDA Event median, p50/p90/p99 latency, and peak GPU memory.
+
+### 11.5 Search Strategy Comparison & Baseline Fallback
+Five strategies (`grid`, `random`, `bayesian`, `xgboost`, `neural_ranker`) share one API (`engine/tuning_pipeline.py`). Selected winners pass through `evaluate_fallback_policy` (`engine/fallback_policy.py`, default `speedup_threshold = 1.02`), which retains PyTorch/cuBLAS on invalid output, compile failure, runtime failure, unstable measurement, insufficient confidence, or slower execution.
+
+### 11.6 Distinguishing Speedup Metrics & Research Conclusions
+1. **Kernel-level speedup:** Isolated CUDA-Graph or L2-flushed kernel execution vs. PyTorch `torch.mm` (e.g., up to `1.80×` on RTX 2050 GEMM study).
+2. **Operator-level speedup:** Single operator including tensor setup/dispatch vs. PyTorch op (e.g., `1.28×` Fused GEMM+GELU, `2.04×` LayerNorm on RTX 2050).
+3. **End-to-end model speedup:** Full model forward pass after selective patching (`engine/evaluation.py`), accounting for unpatched layers and Python dispatch.
+4. **Tuning overhead & fallback rate:** Total search + JIT compile seconds vs. break-even inference count, and fraction of operators retained on PyTorch/cuBLAS.
+5. **Limitations:** Local runs without downloaded weights use `randomly_initialized` models; multi-GPU scaling is labeled `single-GPU` when only one GPU is present; CPU-only environments run in explicitly labeled `simulation=True` mode.
+
+### 11.7 Reproducibility Instructions
+```powershell
+python -m scripts.verify_env
+python -m scripts.run_workload_pipeline --extract-only
+python -m scripts.run_workload_pipeline --all-models --budget 6
+pytest -q
+python -m streamlit run dashboard/app.py
+```

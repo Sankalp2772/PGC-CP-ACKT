@@ -10,6 +10,22 @@
 - `01FE24BCI014` — Saiprasad B. J.  
 **Guide:** Srushti Gani
 
+## Reproducible GEMM study and demo
+
+The current experiment asks how many kernel configurations must be tried to find a fast, numerically valid FP16 GEMM for a previously unseen shape. It compares grid, seeded random, and leave-one-shape-out XGBoost on the same measured candidate panel. It also remeasures the selected candidates against a matched PyTorch baseline.
+
+```powershell
+python -m scripts.verify_env
+python -m scripts.run_gemm_study --output results/my_gemm_study.json
+python -m streamlit run dashboard/app.py
+```
+
+Run from the repository root with CUDA-enabled PyTorch and Triton. On Windows, use an **x64 Native Tools** shell if Triton needs to build its launcher. The dashboard opens with the bundled RTX 2050 study and can measure a new workload on the local GPU. The original SQLite records are available under **Archived results**.
+
+- [Research protocol, architecture, and demo script](docs/GEMM_STUDY.md)
+- [RTX 2050 measurement artifact](results/gemm_study_rtx2050.json)
+- [Results figure for slides](results/figures/gemm_study_rtx2050.png)
+
 ---
 
 ## 1. Overview & Motivation
@@ -20,7 +36,7 @@ Deep learning workloads (**BERT-base, ResNet-18, MobileNetV2, LoRA adapters**) s
 2. Generates parameterized Triton/CUDA kernels and analytically prunes shared-memory-invalid configs before JIT compilation (`M3`).
 3. Transfers knowledge across shapes using **XGBoost** and a custom **PyTorch `PairwiseRankNet`** (`nn.MarginRankingLoss`) to warm-start **Optuna TPE** in **15 trials** (`M4 & M5`).
 4. Verifies numerical equivalence (`torch.allclose`) and measures **64 MB L2-flushed median CUDA Event latency** (`M6`).
-5. Safely integrates winning kernels via **selective patching (`>= 1.12x`)**, **`CUDAGraphWrapper`**, and an interactive **3-tab Streamlit dashboard** (`M7`).
+5. Supports selective patching (`>= 1.12x`) and `CUDAGraphWrapper` for model experiments. The Streamlit dashboard displays measured GEMM results, runs local GEMM trials, and exposes archived experiments.
 
 ---
 
@@ -41,7 +57,9 @@ Deep learning workloads (**BERT-base, ResNet-18, MobileNetV2, LoRA adapters**) s
 
 ---
 
-## 3. Key Experimental Results
+## 3. Historical Experimental Results
+
+These experiments used the original timing and search protocols. The reproducible GEMM study above reports its own matched measurements and raw samples.
 
 ### 3.1 Surrogate Ranking Evaluation (Leave-One-Shape-Out, 7 GEMM Shapes, 95% Bootstrap CI)
 Reframing cross-shape prediction from regression (`GroupKFold R² = 0.392`) to **ranking** (`scripts/run_rigorous_eval.py`):
@@ -102,3 +120,34 @@ streamlit run dashboard/app.py
 - **Theory & Roadmap:** [docs/PROJECT_REPORT_AND_PLAN.md](docs/PROJECT_REPORT_AND_PLAN.md)
 - **Presentation Deck:** [PGC-CP-ACKT_KLE_Presentation.pptx](PGC-CP-ACKT_KLE_Presentation.pptx)
 - **Figures (300 DPI):** `results/figures/` (`graph1_kernel_latency.png`, `graph2_5_convergence_reuse.png`, `graph3_strategy_throughput.png`, `graph4_e2e_inference.png`, `system_architecture.png`)
+
+---
+
+## 6. Workload-Level Pipeline (Phases 1–12)
+
+```mermaid
+flowchart LR
+    M["Model (BERT / ResNet-18 / MobileNetV2 / LLaMA MLP)"] --> E["Forward-Hook Extractor"]
+    E --> B["Baseline Profiler"]
+    B --> O["TunableOperator Registry (6 ops)"]
+    O --> S["Search (Grid / Random / Bayesian / XGBoost / NeuralRanker)"]
+    S --> V["Numerical Validation + CUDA Event Timing"]
+    V --> C["Confirmation Pass"]
+    C --> F["Safe Fallback Policy (>= 1.02x)"]
+    F --> P["Selective Model Patcher"]
+    P --> E2E["End-to-End Evaluation & SQLite/JSON"]
+```
+
+### What Is Implemented, Measured, and Limited
+- **Implemented:** Typed Pydantic schemas (`schemas/experiment_schema.py`), forward-hook extraction for `bert`, `resnet18`, `mobilenet_v2`, and `llama_mlp` (`profiler/model_workload_extractor.py`), unified `TunableOperator` registry (`engine/operator_registry.py`) for `GEMM`, `Softmax`, `LayerNorm`, `FusedGEMM_GELU`, `Attention`, and `Convolution` (`im2col`→GEMM for `groups=1`, PyTorch/cuDNN fallback for grouped conv), 5 search strategies (`grid`, `random`, `bayesian`, `xgboost`, `neural_ranker`), safe fallback policy (`engine/fallback_policy.py`, default `1.02x`), end-to-end evaluator (`engine/evaluation.py`), 7 new SQLite tables, 10-tab Streamlit dashboard, and `pytest` suite.
+- **Measured:** Bundled RTX 2050 FP16 GEMM study (`results/gemm_study_rtx2050.json`), historical RTX 5060 Ti records (`pgc_autotuner.db`), and live CLI pipeline runs (`scripts/run_workload_pipeline.py`).
+- **Limitations:** Model weights default to `randomly_initialized` when local pretrained weights are absent (no internet download required). On Windows, Triton JIT requires x64 MSVC `cl.exe`. End-to-end speedup can remain near `1.00x` when cuBLAS/cuDNN already saturates a shape or Python dispatch overhead outweighs small kernel gains, in which case the fallback policy intentionally retains PyTorch.
+
+### Commands for Workload-Level Pipeline & Verification
+```powershell
+python -m scripts.run_workload_pipeline --extract-only
+python -m scripts.run_workload_pipeline --model bert --strategy random --budget 6
+python -m scripts.run_workload_pipeline --all-models
+python -m compileall engine gpu_kernels profiler scripts dashboard
+pytest -q
+```

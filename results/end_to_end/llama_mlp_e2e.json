@@ -1,0 +1,58 @@
+{
+  "end_to_end": {
+    "model_name": "llama_mlp",
+    "model_version": "llama-swiglu-2L-1024H",
+    "weight_provenance": "randomly_initialized",
+    "gpu_name": "NVIDIA GeForce RTX 2050",
+    "compute_capability": "8.6",
+    "batch_size": 4,
+    "sequence_length": 128,
+    "dtype": "float16",
+    "baseline_total_latency_ms": 7.190016031265259,
+    "baseline_p50_ms": 7.190016031265259,
+    "baseline_p90_ms": 7.298559999465942,
+    "baseline_p99_ms": 7.352934212684631,
+    "baseline_throughput": 556.3269932370515,
+    "tuned_total_latency_ms": 7.460864067077637,
+    "tuned_p50_ms": 7.460864067077637,
+    "tuned_p90_ms": 7.898009395599365,
+    "tuned_p99_ms": 8.235868382453917,
+    "tuned_throughput": 536.1309312215856,
+    "speedup": 0.9636974975850932,
+    "training_step_baseline_ms": 8.309760093688965,
+    "training_step_tuned_ms": null,
+    "peak_gpu_memory_baseline_mb": 82.650390625,
+    "peak_gpu_memory_tuned_mb": 83.650390625,
+    "operators_extracted": 4,
+    "operators_tuned": 2,
+    "operators_patched": 2,
+    "baseline_fallbacks": 6,
+    "numerical_output_error": 0.001953125,
+    "accuracy_metric_name": "cosine_similarity",
+    "accuracy_baseline": 1.0,
+    "accuracy_tuned": 1.0000001192092896,
+    "tuning_overhead_s": 6.955028000003949,
+    "break_even_inferences": null,
+    "simulation": false,
+    "timestamp": "2026-12-21T20:42:37.718539+00:00"
+  },
+  "statistical_test": {
+    "test_name": "wilcoxon_signed_rank",
+    "sample_count": 20,
+    "statistic": 20.5,
+    "p_value": 0.0016056115244718803,
+    "effect_size": -1.3075199192502691
+  },
+  "baseline_ci": {
+    "n": 20,
+    "mean": 7.212390398979187,
+    "ci_low": 7.188066576719284,
+    "ci_high": 7.240670648217201
+  },
+  "tuned_ci": {
+    "n": 20,
+    "mean": 7.4951680421829225,
+    "ci_low": 7.35992455303669,
+    "ci_high": 7.633117563128471
+  }
+}

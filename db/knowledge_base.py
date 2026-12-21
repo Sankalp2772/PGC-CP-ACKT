@@ -83,6 +83,179 @@ class KnowledgeBase:
                 ON tuning_records(operator, M, N, K, dtype)
             """)
 
+            # Extended research-grade tables (Phase 9)
+            self.conn.execute("""
+                CREATE TABLE IF NOT EXISTS models (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    model_name TEXT,
+                    model_version TEXT,
+                    weight_provenance TEXT,
+                    batch_size INTEGER,
+                    sequence_length INTEGER,
+                    dtype TEXT,
+                    timestamp TEXT,
+                    UNIQUE(model_name, model_version, batch_size, sequence_length, dtype)
+                )
+            """)
+            self.conn.execute("""
+                CREATE TABLE IF NOT EXISTS extracted_workloads (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    workload_id TEXT UNIQUE,
+                    model_name TEXT,
+                    model_version TEXT,
+                    layer_name TEXT,
+                    operator_type TEXT,
+                    input_shapes_json TEXT,
+                    output_shapes_json TEXT,
+                    M INTEGER,
+                    N INTEGER,
+                    K INTEGER,
+                    dtype TEXT,
+                    batch_size INTEGER,
+                    sequence_length INTEGER,
+                    frequency INTEGER,
+                    baseline_latency_ms REAL,
+                    peak_memory_mb REAL,
+                    gpu_name TEXT,
+                    compute_capability TEXT,
+                    timestamp TEXT,
+                    extraction_method TEXT,
+                    weight_provenance TEXT,
+                    conv_details_json TEXT,
+                    simulation INTEGER DEFAULT 0
+                )
+            """)
+            self.conn.execute("""
+                CREATE TABLE IF NOT EXISTS baseline_measurements (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    workload_id TEXT,
+                    operator_type TEXT,
+                    M INTEGER,
+                    N INTEGER,
+                    K INTEGER,
+                    dtype TEXT,
+                    gpu_name TEXT,
+                    compute_capability TEXT,
+                    median_latency_ms REAL,
+                    p50_latency_ms REAL,
+                    p90_latency_ms REAL,
+                    p99_latency_ms REAL,
+                    cold_start_latency_ms REAL,
+                    throughput REAL,
+                    peak_memory_mb REAL,
+                    timestamp TEXT,
+                    simulation INTEGER DEFAULT 0
+                )
+            """)
+            self.conn.execute("""
+                CREATE TABLE IF NOT EXISTS tuning_trials (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    workload_id TEXT,
+                    operator_type TEXT,
+                    configuration_json TEXT,
+                    search_strategy TEXT,
+                    trial_index INTEGER,
+                    compile_time_ms REAL,
+                    validation_passed INTEGER,
+                    max_abs_error REAL,
+                    median_latency_ms REAL,
+                    p50_latency_ms REAL,
+                    p90_latency_ms REAL,
+                    p99_latency_ms REAL,
+                    cold_start_latency_ms REAL,
+                    throughput REAL,
+                    memory_used_mb REAL,
+                    search_wall_time_s REAL,
+                    confirmation_latency_ms REAL,
+                    baseline_latency_ms REAL,
+                    speedup REAL,
+                    selected INTEGER,
+                    fallback_used INTEGER,
+                    failure_reason TEXT,
+                    gpu_name TEXT,
+                    compute_capability TEXT,
+                    simulation INTEGER DEFAULT 0,
+                    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            self.conn.execute("""
+                CREATE TABLE IF NOT EXISTS selected_kernels (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    workload_id TEXT,
+                    operator_type TEXT,
+                    layer_name TEXT,
+                    M INTEGER,
+                    N INTEGER,
+                    K INTEGER,
+                    custom_kernel_is_correct INTEGER,
+                    custom_kernel_confirmed_latency_ms REAL,
+                    baseline_latency_ms REAL,
+                    custom_kernel_speedup REAL,
+                    speedup_threshold REAL,
+                    selected_custom_kernel INTEGER,
+                    decision_reason TEXT,
+                    selected_config_json TEXT,
+                    gpu_name TEXT,
+                    timestamp TEXT
+                )
+            """)
+            self.conn.execute("""
+                CREATE TABLE IF NOT EXISTS end_to_end_benchmarks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    model_name TEXT,
+                    model_version TEXT,
+                    weight_provenance TEXT,
+                    gpu_name TEXT,
+                    compute_capability TEXT,
+                    batch_size INTEGER,
+                    sequence_length INTEGER,
+                    dtype TEXT,
+                    baseline_total_latency_ms REAL,
+                    baseline_p50_ms REAL,
+                    baseline_p90_ms REAL,
+                    baseline_p99_ms REAL,
+                    baseline_throughput REAL,
+                    tuned_total_latency_ms REAL,
+                    tuned_p50_ms REAL,
+                    tuned_p90_ms REAL,
+                    tuned_p99_ms REAL,
+                    tuned_throughput REAL,
+                    speedup REAL,
+                    training_step_baseline_ms REAL,
+                    training_step_tuned_ms REAL,
+                    peak_gpu_memory_baseline_mb REAL,
+                    peak_gpu_memory_tuned_mb REAL,
+                    operators_extracted INTEGER,
+                    operators_tuned INTEGER,
+                    operators_patched INTEGER,
+                    baseline_fallbacks INTEGER,
+                    numerical_output_error REAL,
+                    accuracy_metric_name TEXT,
+                    accuracy_baseline REAL,
+                    accuracy_tuned REAL,
+                    tuning_overhead_s REAL,
+                    break_even_inferences INTEGER,
+                    simulation INTEGER DEFAULT 0,
+                    timestamp TEXT
+                )
+            """)
+            self.conn.execute("""
+                CREATE TABLE IF NOT EXISTS experiment_metadata (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    experiment_id TEXT UNIQUE,
+                    seed INTEGER,
+                    mode TEXT,
+                    multi_gpu_mode TEXT,
+                    gpus_json TEXT,
+                    python_version TEXT,
+                    torch_version TEXT,
+                    triton_version TEXT,
+                    speedup_threshold REAL,
+                    timestamp TEXT,
+                    notes TEXT
+                )
+            """)
+
     def upsert_workload(
         self, model_name: str, operator: str, M: int, N: int, K: int,
         dtype: str, count: int, baseline_ms: float, baseline_tput: float
@@ -140,3 +313,154 @@ class KnowledgeBase:
         if row:
             return {"config": json.loads(row[0]), "latency_ms": row[1], "throughput": row[2]}
         return None
+
+    def upsert_model_record(
+        self, model_name: str, model_version: str, weight_provenance: str,
+        batch_size: int, sequence_length: Optional[int], dtype: str, timestamp: str
+    ):
+        with self.conn:
+            self.conn.execute("""
+                INSERT INTO models (
+                    model_name, model_version, weight_provenance,
+                    batch_size, sequence_length, dtype, timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(model_name, model_version, batch_size, sequence_length, dtype) DO UPDATE SET
+                    weight_provenance = excluded.weight_provenance,
+                    timestamp = excluded.timestamp
+            """, (model_name, model_version, weight_provenance, batch_size, sequence_length, dtype, timestamp))
+
+    def upsert_extracted_workload(self, rec: Any):
+        with self.conn:
+            self.conn.execute("""
+                INSERT INTO extracted_workloads (
+                    workload_id, model_name, model_version, layer_name, operator_type,
+                    input_shapes_json, output_shapes_json, M, N, K, dtype,
+                    batch_size, sequence_length, frequency, baseline_latency_ms,
+                    peak_memory_mb, gpu_name, compute_capability, timestamp,
+                    extraction_method, weight_provenance, conv_details_json, simulation
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(workload_id) DO UPDATE SET
+                    frequency = excluded.frequency,
+                    baseline_latency_ms = excluded.baseline_latency_ms,
+                    peak_memory_mb = excluded.peak_memory_mb,
+                    timestamp = excluded.timestamp,
+                    simulation = excluded.simulation
+            """, (
+                rec.workload_id, rec.model_name, rec.model_version, rec.layer_name, rec.operator_type,
+                json.dumps(rec.input_shapes), json.dumps(rec.output_shapes),
+                rec.M, rec.N, rec.K, rec.dtype, rec.batch_size, rec.sequence_length,
+                rec.frequency, rec.baseline_latency_ms, rec.peak_memory_mb,
+                rec.gpu_name, rec.compute_capability, rec.timestamp,
+                rec.extraction_method, rec.weight_provenance,
+                rec.conv_details.model_dump_json() if rec.conv_details else None,
+                int(rec.simulation),
+            ))
+
+    def insert_baseline_measurement(
+        self, workload_id: str, operator_type: str, M: int, N: int, K: int, dtype: str,
+        gpu_name: str, compute_capability: str, median_ms: float, p50_ms: float,
+        p90_ms: float, p99_ms: float, cold_ms: float, throughput: float,
+        peak_memory_mb: float, timestamp: str, simulation: bool = False
+    ):
+        with self.conn:
+            self.conn.execute("""
+                INSERT INTO baseline_measurements (
+                    workload_id, operator_type, M, N, K, dtype, gpu_name, compute_capability,
+                    median_latency_ms, p50_latency_ms, p90_latency_ms, p99_latency_ms,
+                    cold_start_latency_ms, throughput, peak_memory_mb, timestamp, simulation
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                workload_id, operator_type, M, N, K, dtype, gpu_name, compute_capability,
+                median_ms, p50_ms, p90_ms, p99_ms, cold_ms, throughput,
+                peak_memory_mb, timestamp, int(simulation)
+            ))
+
+    def insert_tuning_trial(self, rec: Any):
+        with self.conn:
+            self.conn.execute("""
+                INSERT INTO tuning_trials (
+                    workload_id, operator_type, configuration_json, search_strategy,
+                    trial_index, compile_time_ms, validation_passed, max_abs_error,
+                    median_latency_ms, p50_latency_ms, p90_latency_ms, p99_latency_ms,
+                    cold_start_latency_ms, throughput, memory_used_mb, search_wall_time_s,
+                    confirmation_latency_ms, baseline_latency_ms, speedup,
+                    selected, fallback_used, failure_reason, gpu_name, compute_capability, simulation
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                rec.workload_id, rec.operator_type, json.dumps(rec.configuration),
+                rec.search_strategy, rec.trial_index, rec.compile_time_ms,
+                int(rec.validation_passed), rec.max_abs_error,
+                rec.median_latency_ms, rec.p50_latency_ms, rec.p90_latency_ms, rec.p99_latency_ms,
+                rec.cold_start_latency_ms, rec.throughput, rec.memory_used_mb,
+                rec.search_wall_time_s, rec.confirmation_latency_ms,
+                rec.baseline_latency_ms, rec.speedup, int(rec.selected),
+                int(rec.fallback_used), rec.failure_reason, rec.gpu_name,
+                rec.compute_capability, int(rec.simulation)
+            ))
+
+    def insert_selected_kernel(self, dec: Any):
+        with self.conn:
+            self.conn.execute("""
+                INSERT INTO selected_kernels (
+                    workload_id, operator_type, layer_name, M, N, K,
+                    custom_kernel_is_correct, custom_kernel_confirmed_latency_ms,
+                    baseline_latency_ms, custom_kernel_speedup, speedup_threshold,
+                    selected_custom_kernel, decision_reason, selected_config_json,
+                    gpu_name, timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                dec.workload_id, dec.operator_type, dec.layer_name, dec.M, dec.N, dec.K,
+                int(dec.custom_kernel_is_correct), dec.custom_kernel_confirmed_latency_ms,
+                dec.baseline_latency_ms, dec.custom_kernel_speedup, dec.speedup_threshold,
+                int(dec.selected_custom_kernel), dec.decision_reason,
+                json.dumps(dec.selected_config) if dec.selected_config else None,
+                dec.gpu_name, dec.timestamp
+            ))
+
+    def insert_end_to_end_benchmark(self, rec: Any):
+        with self.conn:
+            self.conn.execute("""
+                INSERT INTO end_to_end_benchmarks (
+                    model_name, model_version, weight_provenance, gpu_name, compute_capability,
+                    batch_size, sequence_length, dtype, baseline_total_latency_ms,
+                    baseline_p50_ms, baseline_p90_ms, baseline_p99_ms, baseline_throughput,
+                    tuned_total_latency_ms, tuned_p50_ms, tuned_p90_ms, tuned_p99_ms,
+                    tuned_throughput, speedup, training_step_baseline_ms, training_step_tuned_ms,
+                    peak_gpu_memory_baseline_mb, peak_gpu_memory_tuned_mb,
+                    operators_extracted, operators_tuned, operators_patched,
+                    baseline_fallbacks, numerical_output_error, accuracy_metric_name,
+                    accuracy_baseline, accuracy_tuned, tuning_overhead_s,
+                    break_even_inferences, simulation, timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                rec.model_name, rec.model_version, rec.weight_provenance,
+                rec.gpu_name, rec.compute_capability, rec.batch_size, rec.sequence_length,
+                rec.dtype, rec.baseline_total_latency_ms, rec.baseline_p50_ms,
+                rec.baseline_p90_ms, rec.baseline_p99_ms, rec.baseline_throughput,
+                rec.tuned_total_latency_ms, rec.tuned_p50_ms, rec.tuned_p90_ms,
+                rec.tuned_p99_ms, rec.tuned_throughput, rec.speedup,
+                rec.training_step_baseline_ms, rec.training_step_tuned_ms,
+                rec.peak_gpu_memory_baseline_mb, rec.peak_gpu_memory_tuned_mb,
+                rec.operators_extracted, rec.operators_tuned, rec.operators_patched,
+                rec.baseline_fallbacks, rec.numerical_output_error, rec.accuracy_metric_name,
+                rec.accuracy_baseline, rec.accuracy_tuned, rec.tuning_overhead_s,
+                rec.break_even_inferences, int(rec.simulation), rec.timestamp
+            ))
+
+    def upsert_experiment_metadata(self, meta: Any):
+        with self.conn:
+            self.conn.execute("""
+                INSERT INTO experiment_metadata (
+                    experiment_id, seed, mode, multi_gpu_mode, gpus_json,
+                    python_version, torch_version, triton_version,
+                    speedup_threshold, timestamp, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(experiment_id) DO UPDATE SET
+                    notes = excluded.notes,
+                    timestamp = excluded.timestamp
+            """, (
+                meta.experiment_id, meta.seed, meta.mode, meta.multi_gpu_mode,
+                json.dumps([g.model_dump() for g in meta.gpus]),
+                meta.python_version, meta.torch_version, meta.triton_version,
+                meta.speedup_threshold, meta.timestamp, meta.notes
+            ))

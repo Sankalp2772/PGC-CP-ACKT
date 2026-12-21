@@ -7,8 +7,9 @@ def featurize_candidate(operator: str, M: int, N: int, K: int, cfg: Dict[str, An
     warps = cfg["num_warps"]
     stages = cfg["num_stages"]
 
-    if operator == "GEMM":
-        bm, bn, bk, gm = cfg["BLOCK_M"], cfg["BLOCK_N"], cfg["BLOCK_K"], cfg["GROUP_M"]
+    if operator in ("GEMM", "FusedGEMM_GELU", "Convolution"):
+        bm, bn, bk = cfg.get("BLOCK_M", 64), cfg.get("BLOCK_N", 64), cfg.get("BLOCK_K", 32)
+        gm = cfg.get("GROUP_M", 4)
         flops = 2.0 * M * N * K
         bytes_moved = 2.0 * (M * K + K * N + M * N)
         arith_intensity = flops / max(bytes_moved, 1.0)
@@ -34,7 +35,7 @@ def featurize_candidate(operator: str, M: int, N: int, K: int, cfg: Dict[str, An
             smem_bytes, tile_area, aspect_mismatch
         ]
     else:
-        min_block = cfg["MIN_BLOCK"]
+        min_block = cfg.get("MIN_BLOCK", cfg.get("BLOCK_M", 64))
         total_elems = M * N
         pad_efficiency = N / max(min_block, N)
         return [
@@ -43,8 +44,9 @@ def featurize_candidate(operator: str, M: int, N: int, K: int, cfg: Dict[str, An
         ]
 
 class PerformancePredictor:
-    def __init__(self, operator: str = "GEMM"):
+    def __init__(self, operator: str = "GEMM", sm_count: int = 36):
         self.operator = operator
+        self.sm_count = sm_count
         self.model = XGBRegressor(
             n_estimators=200,
             max_depth=4,
@@ -70,7 +72,7 @@ class PerformancePredictor:
             if key not in shape_to_id:
                 shape_to_id[key] = len(shape_to_id)
             peak = max(shape_peaks[key], 1e-6)
-            X.append(featurize_candidate(self.operator, r["M"], r["N"], r["K"], r["config"]))
+            X.append(featurize_candidate(self.operator, r["M"], r["N"], r["K"], r["config"], self.sm_count))
             y.append(r["throughput"] / peak)
             groups.append(shape_to_id[key])
 
@@ -87,7 +89,8 @@ class PerformancePredictor:
     def predict_scores(self, M: int, N: int, K: int, candidates: List[Dict[str, Any]]) -> np.ndarray:
         if not self.is_trained:
             return np.zeros(len(candidates))
-        X = np.array([featurize_candidate(self.operator, M, N, K, c) for c in candidates], dtype=np.float32)
+        X = np.array([featurize_candidate(self.operator, M, N, K, c, self.sm_count) for c in candidates],
+                     dtype=np.float32)
         return self.model.predict(X)
 
     def rank_candidates(self, M: int, N: int, K: int, candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

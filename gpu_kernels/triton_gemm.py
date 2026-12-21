@@ -48,10 +48,19 @@ def matmul_kernel(
     c_mask = (offs_cm[:, None] < M) & (offs_cn[None, :] < N)
     tl.store(c_ptrs, c, mask=c_mask)
 
-def launch_triton_gemm(a: torch.Tensor, b: torch.Tensor, config: Dict[str, Any]) -> torch.Tensor:
+def launch_triton_gemm(
+    a: torch.Tensor, b: torch.Tensor, config: Dict[str, Any], *, out: torch.Tensor | None = None
+) -> torch.Tensor:
     M, K = a.shape
     _, N = b.shape
-    c = torch.empty((M, N), device=a.device, dtype=a.dtype)
+    if out is None:
+        c = torch.empty((M, N), device=a.device, dtype=a.dtype)
+    else:
+        if out.shape != (M, N) or out.dtype != a.dtype or out.device != a.device or not out.is_contiguous():
+            raise ValueError("GEMM output must be contiguous with the expected shape, dtype, and device.")
+        if out.untyped_storage().data_ptr() in (a.untyped_storage().data_ptr(), b.untyped_storage().data_ptr()):
+            raise ValueError("GEMM output must have separate storage from both inputs.")
+        c = out
     grid = lambda META: (
         triton.cdiv(M, META["BLOCK_M"]) * triton.cdiv(N, META["BLOCK_N"]),
     )
