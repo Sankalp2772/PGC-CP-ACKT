@@ -1,0 +1,172 @@
+{
+  "model_metadata": {
+    "model_name": "llama_mlp",
+    "model_version": "llama-swiglu-2L-1024H",
+    "weight_provenance": "randomly_initialized",
+    "batch_size": 4,
+    "sequence_length": 128,
+    "dtype": "float16"
+  },
+  "gpu_hardware": {
+    "gpu_index": 0,
+    "gpu_name": "NVIDIA GeForce RTX 2050",
+    "compute_capability": "8.6",
+    "sm_count": 16,
+    "total_memory_mb": 4095.5,
+    "shared_memory_limit_bytes": 101376,
+    "l2_cache_size_bytes": 1048576,
+    "memory_bandwidth_gbps": null,
+    "multi_gpu_mode": "single-GPU"
+  },
+  "operator_count": 4,
+  "records": [
+    {
+      "workload_id": "llama_mlp_LayerNorm_512x1024x1_78262e2fef",
+      "model_name": "llama_mlp",
+      "model_version": "llama-swiglu-2L-1024H",
+      "layer_name": "layers.0.norm",
+      "operator_type": "LayerNorm",
+      "input_shapes": [
+        [
+          4,
+          128,
+          1024
+        ]
+      ],
+      "output_shapes": [
+        [
+          4,
+          128,
+          1024
+        ]
+      ],
+      "M": 512,
+      "N": 1024,
+      "K": 1,
+      "dtype": "float16",
+      "batch_size": 4,
+      "sequence_length": 128,
+      "frequency": 2,
+      "baseline_latency_ms": 0.06143999844789505,
+      "peak_memory_mb": 67.533203125,
+      "gpu_name": "NVIDIA GeForce RTX 2050",
+      "compute_capability": "8.6",
+      "timestamp": "2026-12-21T20:42:23.540515+00:00",
+      "extraction_method": "forward_hooks",
+      "weight_provenance": "randomly_initialized",
+      "conv_details": null,
+      "simulation": false
+    },
+    {
+      "workload_id": "llama_mlp_GEMM_512x2816x1024_708660a92a",
+      "model_name": "llama_mlp",
+      "model_version": "llama-swiglu-2L-1024H",
+      "layer_name": "layers.0.gate_proj",
+      "operator_type": "GEMM",
+      "input_shapes": [
+        [
+          4,
+          128,
+          1024
+        ]
+      ],
+      "output_shapes": [
+        [
+          4,
+          128,
+          2816
+        ]
+      ],
+      "M": 512,
+      "N": 2816,
+      "K": 1024,
+      "dtype": "float16",
+      "batch_size": 4,
+      "sequence_length": 128,
+      "frequency": 4,
+      "baseline_latency_ms": 1.0588159561157227,
+      "peak_memory_mb": 83.650390625,
+      "gpu_name": "NVIDIA GeForce RTX 2050",
+      "compute_capability": "8.6",
+      "timestamp": "2026-12-21T20:42:23.540515+00:00",
+      "extraction_method": "forward_hooks",
+      "weight_provenance": "randomly_initialized",
+      "conv_details": null,
+      "simulation": false
+    },
+    {
+      "workload_id": "llama_mlp_Activation_SiLU_512x2816x1_9ef53e3f86",
+      "model_name": "llama_mlp",
+      "model_version": "llama-swiglu-2L-1024H",
+      "layer_name": "layers.0.act",
+      "operator_type": "Activation_SiLU",
+      "input_shapes": [
+        [
+          4,
+          128,
+          2816
+        ]
+      ],
+      "output_shapes": [
+        [
+          4,
+          128,
+          2816
+        ]
+      ],
+      "M": 512,
+      "N": 2816,
+      "K": 1,
+      "dtype": "float16",
+      "batch_size": 4,
+      "sequence_length": 128,
+      "frequency": 2,
+      "baseline_latency_ms": 0.0,
+      "peak_memory_mb": 0.0,
+      "gpu_name": "NVIDIA GeForce RTX 2050",
+      "compute_capability": "8.6",
+      "timestamp": "2026-12-21T20:42:23.540515+00:00",
+      "extraction_method": "forward_hooks",
+      "weight_provenance": "randomly_initialized",
+      "conv_details": null,
+      "simulation": false
+    },
+    {
+      "workload_id": "llama_mlp_GEMM_512x1024x2816_c8a6bba936",
+      "model_name": "llama_mlp",
+      "model_version": "llama-swiglu-2L-1024H",
+      "layer_name": "layers.0.down_proj",
+      "operator_type": "GEMM",
+      "input_shapes": [
+        [
+          4,
+          128,
+          2816
+        ]
+      ],
+      "output_shapes": [
+        [
+          4,
+          128,
+          1024
+        ]
+      ],
+      "M": 512,
+      "N": 1024,
+      "K": 2816,
+      "dtype": "float16",
+      "batch_size": 4,
+      "sequence_length": 128,
+      "frequency": 2,
+      "baseline_latency_ms": 1.0209280252456665,
+      "peak_memory_mb": 83.650390625,
+      "gpu_name": "NVIDIA GeForce RTX 2050",
+      "compute_capability": "8.6",
+      "timestamp": "2026-12-21T20:42:23.540515+00:00",
+      "extraction_method": "forward_hooks",
+      "weight_provenance": "randomly_initialized",
+      "conv_details": null,
+      "simulation": false
+    }
+  ]
+}

@@ -38,6 +38,9 @@ class NeuralRanker:
         self.feat_mean = None
         self.feat_std = None
         self.is_trained = False
+        self.training_loss_history: List[float] = []
+        self.validation_loss_history: List[float] = []
+        self.last_fit_metrics: Dict[str, Any] = {}
 
     def _build_pairs(self, records: List[Dict[str, Any]], max_pairs_per_shape: int = 200):
         rng = np.random.default_rng(self.seed)
@@ -75,33 +78,59 @@ class NeuralRanker:
 
         return np.array(x1_list, dtype=np.float32), np.array(x2_list, dtype=np.float32)
 
-    def fit(self, records: List[Dict[str, Any]]) -> bool:
+    def fit(self, records: List[Dict[str, Any]], val_fraction: float = 0.2) -> bool:
         if len(records) < 15:
             return False
         x1, x2 = self._build_pairs(records)
         if len(x1) == 0:
             return False
 
+        rng = np.random.default_rng(self.seed)
+        perm = rng.permutation(len(x1))
+        val_n = max(1, int(len(x1) * val_fraction)) if len(x1) >= 5 else 0
+        val_idx = perm[:val_n]
+        tr_idx = perm[val_n:] if val_n < len(x1) else perm
+
         torch.manual_seed(self.seed)
         self.model = PairwiseRankNet(in_dim=x1.shape[1])
         optimizer = torch.optim.AdamW(self.model.parameters(), lr=self.lr, weight_decay=1e-4)
         criterion = nn.MarginRankingLoss(margin=0.2)
 
-        t_x1 = torch.from_numpy(x1)
-        t_x2 = torch.from_numpy(x2)
-        target = torch.ones(len(x1), dtype=torch.float32)
+        t_x1 = torch.from_numpy(x1[tr_idx])
+        t_x2 = torch.from_numpy(x2[tr_idx])
+        target = torch.ones(len(tr_idx), dtype=torch.float32)
 
-        self.model.train()
+        v_x1 = torch.from_numpy(x1[val_idx]) if val_n > 0 else None
+        v_x2 = torch.from_numpy(x2[val_idx]) if val_n > 0 else None
+        v_target = torch.ones(val_n, dtype=torch.float32) if val_n > 0 else None
+
+        self.training_loss_history = []
+        self.validation_loss_history = []
+
         for _ in range(self.epochs):
+            self.model.train()
             optimizer.zero_grad()
             s1 = self.model(t_x1)
             s2 = self.model(t_x2)
             loss = criterion(s1, s2, target)
             loss.backward()
             optimizer.step()
+            self.training_loss_history.append(float(loss.item()))
+
+            if v_x1 is not None:
+                self.model.eval()
+                with torch.no_grad():
+                    v_loss = criterion(self.model(v_x1), self.model(v_x2), v_target)
+                self.validation_loss_history.append(float(v_loss.item()))
 
         self.model.eval()
         self.is_trained = True
+        self.last_fit_metrics = {
+            "num_records": len(records),
+            "num_pairs": len(x1),
+            "final_train_loss": self.training_loss_history[-1] if self.training_loss_history else None,
+            "final_val_loss": self.validation_loss_history[-1] if self.validation_loss_history else None,
+        }
         return True
 
     def predict_scores(self, M: int, N: int, K: int, candidates: List[Dict[str, Any]]) -> np.ndarray:

@@ -1,0 +1,12 @@
+# PGC-CP-ACKT Research Progress Ledger
+
+| Phase | Status | Summary | Verification |
+| --- | --- | --- | --- |
+| Phase 0 — Freeze baseline & audit | **DONE** | Branched `codex/ackt-research-v3` from `518b227`, hashed protected artifacts, audited execution paths in `docs/PHASE0_BASELINE_AUDIT.md`. | `compileall` OK; `verify_env` OK (`RTX 2050 sm_86`); `pytest` 7 pass / 1 fail (`test_cuda_live_small_operators` baseline). |
+| Phase 1 — Repair integrity & diagnose regression | **DONE (CPU verified; live diag blocked by host commit memory)** | Fixed strategy identity/leakage (`db/knowledge_base.py`, `engine/predictor.py`, `engine/tuning_pipeline.py`), added `ReversiblePatcher` & model regression gate, added `scripts/diagnose_llama_mlp.py`. | `pytest -q tests/test_phase1_integrity.py` **3 passed**. Live `diagnose_llama_mlp` blocked by Windows commit limit (`FreeVirtMB=1936 MB`, `CUDA_ERROR_ALREADY_MAPPED`). |
+| Phase 2 — Deep CUDA & hardware optimization | **DONE** | Added `engine/hardware_profiler.py` (geometry, waves, SMEM, pruning audit, Roofline, Nsight CSV import) and `gpu_kernels/cuda_gemm_variants.py`. | `pytest -q tests/test_phase2_hardware.py` **3 passed** (incl. `1024x3072x768` gate). |
+| Phase 3 — Core research algorithm & economics | **DONE** | Added `engine/research_economics.py` (lifetime cost `J`, break-even `R`, horizon sensitivity, `BudgetController`, Amdahl). | `pytest -q tests/test_phase3_economics.py` **4 passed**. |
+| Phase 4 — Persistent reuse, real models & API | **DONE** | Added `engine/kernel_cache.py` (versioned WAL cache) and `engine/ackt_api.py` (`optimize()`, `report()`, `restore()`, `export_plan()`). | `pytest -q tests/test_phase4_cache_and_api.py` **2 passed**. |
+| Phase 5 — Multi-GPU tuning & transfer | **DONE** | Added `MultiGPUCoordinator` in `engine/multi_gpu_tuner.py` (dedup, retries, `T1/Tp` scaling, sha256 manifests). | `pytest -q tests/test_phase5_multigpu.py` **1 passed**. |
+| Phase 6 — Research evaluation & ablations | **DONE** | Added `docs/EXPERIMENT_PROTOCOL.md`, `scripts/run_research_study.py`, `scripts/analyze_research.py`, and `--hybrid`/`--research`/`--dry-run` flags. | Dry-run CLI & manifest checks passed. |
+| Phase 7 — Dashboard, docs & final verification | **DONE** | Extended `dashboard/app.py` with geometry/Roofline + offline research browser, added primary citations & viva guide, added AppTest & analyzer tests. | Full `compileall`, `pytest`, `git diff --check`, and protected SHA-256 verification. |

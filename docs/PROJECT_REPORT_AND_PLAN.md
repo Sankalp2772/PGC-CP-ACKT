@@ -43,3 +43,21 @@ Deep learning inference relies on compute- and memory-intensive primitives (GEMM
 | GEMM (BERT FFN) | `(1024, 768, 3072)` | `0.1464 ms` (`33.00 TF`) | `0.1197 ms` (`40.35 TF`) | **1.22x** |
 | LayerNorm (BERT Hidden) | `(1024, 768, 1)` | `0.0236 ms` (`133.2 GB/s`) | `0.0194 ms` (`162.2 GB/s`) | **1.22x** |
 | GEMM (BERT QKV) | `(1024, 768, 768)` | `0.0368 ms` (`32.82 TF`) | `0.0356 ms` (`33.95 TF`) | **1.03x** |
+
+---
+
+## 6. Extended Workload-Level Architecture (Phases 1–12)
+
+```mermaid
+flowchart LR
+    A["Model Loading"] --> B["Hook Extraction"]
+    B --> C["Baseline Profiling"]
+    C --> D["TunableOperator Candidates"]
+    D --> E["5 Search Strategies"]
+    E --> F["Validation & Confirmation"]
+    F --> G["Fallback Policy (>= 1.02x)"]
+    G --> H["Selective Patching & E2E Eval"]
+```
+
+- **Kernel vs. Operator vs. E2E Speedup:** Kernel-level speedups reflect isolated tile execution; operator-level speedups include launch/epilogue effects; end-to-end speedups reflect full-model latency after selective patching and fallback retention.
+- **Reproducibility:** Run `python -m scripts.run_workload_pipeline --all-models` and `pytest -q`.

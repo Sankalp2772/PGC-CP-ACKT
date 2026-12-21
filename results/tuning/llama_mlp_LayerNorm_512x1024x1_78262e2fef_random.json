@@ -1,0 +1,172 @@
+{
+  "workload": {
+    "workload_id": "llama_mlp_LayerNorm_512x1024x1_78262e2fef",
+    "model_name": "llama_mlp",
+    "model_version": "llama-swiglu-2L-1024H",
+    "layer_name": "layers.0.norm",
+    "operator_type": "LayerNorm",
+    "input_shapes": [
+      [
+        4,
+        128,
+        1024
+      ]
+    ],
+    "output_shapes": [
+      [
+        4,
+        128,
+        1024
+      ]
+    ],
+    "M": 512,
+    "N": 1024,
+    "K": 1,
+    "dtype": "float16",
+    "batch_size": 4,
+    "sequence_length": 128,
+    "frequency": 2,
+    "baseline_latency_ms": 0.06143999844789505,
+    "peak_memory_mb": 67.533203125,
+    "gpu_name": "NVIDIA GeForce RTX 2050",
+    "compute_capability": "8.6",
+    "timestamp": "2026-12-21T20:42:23.540515+00:00",
+    "extraction_method": "forward_hooks",
+    "weight_provenance": "randomly_initialized",
+    "conv_details": null,
+    "simulation": false
+  },
+  "summary": {
+    "workload_id": "llama_mlp_LayerNorm_512x1024x1_78262e2fef",
+    "operator_type": "LayerNorm",
+    "strategy": "random",
+    "candidate_budget": 3,
+    "valid_trials": 3,
+    "failed_trials": 0,
+    "best_latency_ms": 0.03379200026392937,
+    "best_throughput": 62.06060557588731,
+    "search_wall_time_s": 3.451226500001212,
+    "compilation_time_s": 3.256786900004954,
+    "best_trial_index": 1,
+    "regret_pct": 0.0,
+    "transfer_performance": null,
+    "seed": 42
+  },
+  "decision": {
+    "workload_id": "llama_mlp_LayerNorm_512x1024x1_78262e2fef",
+    "operator_type": "LayerNorm",
+    "layer_name": "layers.0.norm",
+    "M": 512,
+    "N": 1024,
+    "K": 1,
+    "custom_kernel_is_correct": true,
+    "custom_kernel_confirmed_latency_ms": 0.03379200026392937,
+    "baseline_latency_ms": 0.06143999844789505,
+    "custom_kernel_speedup": 1.8181817580499375,
+    "speedup_threshold": 1.02,
+    "selected_custom_kernel": true,
+    "decision_reason": "selected_custom_kernel",
+    "selected_config": {
+      "MIN_BLOCK": 1024,
+      "num_warps": 2,
+      "num_stages": 4
+    },
+    "gpu_name": "NVIDIA GeForce RTX 2050",
+    "timestamp": "2026-12-21T20:42:27.212867+00:00"
+  },
+  "trials": [
+    {
+      "workload_id": "llama_mlp_LayerNorm_512x1024x1_78262e2fef",
+      "operator_type": "LayerNorm",
+      "configuration": {
+        "MIN_BLOCK": 4096,
+        "num_warps": 1,
+        "num_stages": 1
+      },
+      "search_strategy": "random",
+      "trial_index": 0,
+      "compile_time_ms": 1960.8503999988898,
+      "validation_passed": true,
+      "max_abs_error": 0.001953125,
+      "median_latency_ms": 0.05734400078654289,
+      "p50_latency_ms": 0.05734400078654289,
+      "p90_latency_ms": 0.058368001133203506,
+      "p99_latency_ms": 0.0591974414139986,
+      "cold_start_latency_ms": 1960.8503999988898,
+      "throughput": 36.57142806980683,
+      "memory_used_mb": 34.521484375,
+      "search_wall_time_s": 2.1215982000067015,
+      "confirmation_latency_ms": null,
+      "baseline_latency_ms": 0.06143999844789505,
+      "speedup": 1.0714285296660602,
+      "selected": false,
+      "fallback_used": false,
+      "failure_reason": null,
+      "gpu_name": "NVIDIA GeForce RTX 2050",
+      "compute_capability": "8.6",
+      "simulation": false
+    },
+    {
+      "workload_id": "llama_mlp_LayerNorm_512x1024x1_78262e2fef",
+      "operator_type": "LayerNorm",
+      "configuration": {
+        "MIN_BLOCK": 1024,
+        "num_warps": 2,
+        "num_stages": 4
+      },
+      "search_strategy": "random",
+      "trial_index": 1,
+      "compile_time_ms": 624.9741999999969,
+      "validation_passed": true,
+      "max_abs_error": 0.0009765625,
+      "median_latency_ms": 0.03379200026392937,
+      "p50_latency_ms": 0.03379200026392937,
+      "p90_latency_ms": 0.06610559895634657,
+      "p99_latency_ms": 0.1631702344119548,
+      "cold_start_latency_ms": 624.9741999999969,
+      "throughput": 62.06060557588731,
+      "memory_used_mb": 34.521484375,
+      "search_wall_time_s": 2.76340870000422,
+      "confirmation_latency_ms": 0.03379200026392937,
+      "baseline_latency_ms": 0.06143999844789505,
+      "speedup": 1.8181817580499375,
+      "selected": true,
+      "fallback_used": false,
+      "failure_reason": null,
+      "gpu_name": "NVIDIA GeForce RTX 2050",
+      "compute_capability": "8.6",
+      "simulation": false
+    },
+    {
+      "workload_id": "llama_mlp_LayerNorm_512x1024x1_78262e2fef",
+      "operator_type": "LayerNorm",
+      "configuration": {
+        "MIN_BLOCK": 1024,
+        "num_warps": 1,
+        "num_stages": 2
+      },
+      "search_strategy": "random",
+      "trial_index": 2,
+      "compile_time_ms": 670.9623000060674,
+      "validation_passed": true,
+      "max_abs_error": 0.0009765625,
+      "median_latency_ms": 0.03481600061058998,
+      "p50_latency_ms": 0.03481600061058998,
+      "p90_latency_ms": 0.03594240099191666,
+      "p99_latency_ms": 0.13971455689519627,
+      "cold_start_latency_ms": 670.9623000060674,
+      "throughput": 60.23529306126302,
+      "memory_used_mb": 34.521484375,
+      "search_wall_time_s": 3.4511783000052674,
+      "confirmation_latency_ms": null,
+      "baseline_latency_ms": 0.06143999844789505,
+      "speedup": 1.7647058068239707,
+      "selected": false,
+      "fallback_used": false,
+      "failure_reason": null,
+      "gpu_name": "NVIDIA GeForce RTX 2050",
+      "compute_capability": "8.6",
+      "simulation": false
+    }
+  ]
+}
