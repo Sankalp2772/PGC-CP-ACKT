@@ -134,3 +134,21 @@ python -m scripts.run_workload_pipeline --all-models --budget 6
 pytest -q
 python -m streamlit run dashboard/app.py
 ```
+
+### 11.8 Five-Minute Demo Walkthrough & Viva Summary
+1. **Minute 1 (Environment & Hardware):** Run `python -m scripts.verify_env` to show runtime GPU detection (`RTX 2050 sm_86`, 4 GB VRAM) and Triton JIT status.
+2. **Minute 2 (Workload Extraction):** Run `python -m scripts.run_workload_pipeline --model llama_mlp --extract-only --research` to show forward-hook extraction of `(M, N, K)` shapes and weight provenance.
+3. **Minute 3 (Tuning, Confirmation & Safe Fallback):** Run `python -m scripts.run_workload_pipeline --model llama_mlp --strategy random --budget 4 --research` to show custom `LayerNorm` selection (`>1.02×`) vs. safe `GEMM` cuBLAS fallback (`<1.02×`) and the E2E regression gate.
+4. **Minute 4 (Offline Research Analysis):** Run `python -m scripts.analyze_research --run-dir <run_dir>` to recompute geometric-mean speedups, regret, and fallback rates without a GPU.
+5. **Minute 5 (Dashboard):** Open `python -m streamlit run dashboard/app.py` to inspect the measured RTX 2050 GEMM study, Roofline/geometry view, and fallback decisions.
+
+- **Viva Core Answer:** *Why not blindly replace all PyTorch layers with Triton?* Because cuBLAS/cuDNN already saturate well-aligned dense shapes, and Python wrapper dispatch plus extra launches can cause E2E regressions (`0.96×` on `llama_mlp` if unguarded). A hardware-aware autotuner must combine separate confirmation, a `1.02×` operator gate, and a reversible model-level gate.
+
+### 11.9 Primary Sources
+- Triton `triton.autotune`: https://triton-lang.org/main/python-api/generated/triton.autotune.html
+- PyTorch `torch.compile`: https://docs.pytorch.org/docs/stable/generated/torch.compile.html
+- NVIDIA CUDA C++ Best Practices Guide: https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/
+- NVIDIA Nsight Compute Profiling Guide: https://docs.nvidia.com/nsight-compute/ProfilingGuide/
+- Zheng et al. (2020), *Ansor*: https://www.usenix.org/conference/osdi20/presentation/zheng
+- Chen et al. (2018), *TVM*: https://doi.org/10.1145/1498765.1498785
+- Dao et al. (2022), *FlashAttention*: https://arxiv.org/abs/2205.14135

@@ -88,10 +88,10 @@ def test_reversible_patcher_restores_exact_output_and_blocks_training():
             self.inner = inner
 
         def forward(self, t):
-            return self.inner(t) + 1.0  # deliberate discrepancy
+            return self.inner(t) * 2.0 + 1.0  # deliberate discrepancy
 
     patcher = ReversiblePatcher()
-    patcher.patch_module(model, "0", SlowWrapper(model[0]))
+    patcher.patch_module(model, "1", SlowWrapper(model[1]))
     with torch.no_grad():
         modified = model(x)
     assert not torch.allclose(modified, ref)

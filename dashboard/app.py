@@ -347,7 +347,7 @@ if tab_fallback.open:
 
 if tab_hw.open:
     with tab_hw:
-        st.subheader("Hardware Comparison")
+        st.subheader("Hardware Comparison & GPU Execution Geometry")
         data = _get_db_data()
         meta_df = data["experiment_metadata"] if data else pd.DataFrame()
         if meta_df.empty:
@@ -355,6 +355,32 @@ if tab_hw.open:
         else:
             st.dataframe(meta_df[["experiment_id", "mode", "multi_gpu_mode", "torch_version", "triton_version", "gpus_json"]],
                          hide_index=True, width="stretch")
+        st.markdown("#### Analytical GEMM Execution Geometry & Roofline Estimator")
+        st.caption("Logical blocks and operand buffering are analytical estimates; actual SM scheduling and DRAM bytes require hardware traces.")
+        from engine.hardware_profiler import compute_roofline_metrics, estimate_gemm_geometry, profile_hardware
+        hw_now = profile_hardware(0)
+        geom = estimate_gemm_geometry(
+            1024, 3072, 768,
+            {"BLOCK_M": 128, "BLOCK_N": 64, "BLOCK_K": 32, "GROUP_M": 1, "num_warps": 8, "num_stages": 2},
+            sm_count=max(hw_now.sm_count, 16),
+        )
+        roof = compute_roofline_metrics(geom["flops"], geom["tensor_traffic_bytes_estimate"], latency_ms=1.84)
+        g1, g2, g3, g4 = st.columns(4)
+        g1.metric("Logical Grid", f"{geom['grid_dims'][0]}×{geom['grid_dims'][1]}")
+        g2.metric("Threads / Block", geom["threads_per_block"])
+        g3.metric("K Iterations", geom["k_iterations"])
+        g4.metric("Est. SMEM (KiB)", f"{geom['estimated_smem_bytes'] / 1024:.1f}")
+        st.json({"hardware": hw_now.__dict__, "roofline_estimate": roof}, expanded=False)
+
+        research_root = ROOT / "results" / "research"
+        if research_root.is_dir():
+            run_dirs = sorted([p.name for p in research_root.iterdir() if p.is_dir()])
+            if run_dirs:
+                st.subheader("Offline Research Study Artifacts")
+                sel_run = st.selectbox("Inspect research run", run_dirs, key="res_run_sel")
+                summary_json = research_root / sel_run / "analysis_summary.json"
+                if summary_json.is_file():
+                    st.json(json.loads(summary_json.read_text(encoding="utf-8")), expanded=True)
 
 
 if tab_history.open:
