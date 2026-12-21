@@ -31,9 +31,14 @@ def main():
     parser.add_argument("--all-models", action="store_true", help="Run pipeline across all supported models")
     parser.add_argument("--extract-only", action="store_true", help="Only extract workloads and baseline measurements")
     parser.add_argument("--strategy", type=str, default="random",
-                        choices=["grid", "random", "bayesian", "xgboost", "neural_ranker", "all"],
+                        choices=["grid", "random", "bayesian", "xgboost", "neural_ranker", "hybrid", "all"],
                         help="Search strategy or 'all' to compare all 5 strategies")
     parser.add_argument("--budget", type=int, default=6, help="Trial budget per operator")
+    parser.add_argument("--budget-seconds", type=float, default=None, help="Optional wall-time budget in seconds")
+    parser.add_argument("--expected-executions", type=int, default=10000, help="Expected future inference calls R")
+    parser.add_argument("--confirm-e2e", action="store_true", help="Run paired E2E confirmation and regression gate")
+    parser.add_argument("--research", action="store_true", help="Isolate DB and artifacts under results/research/<run_id>/")
+    parser.add_argument("--dry-run", action="store_true", help="Print execution plan and exit without running")
     parser.add_argument("--max-ops", type=int, default=4, help="Max unique tunable operators to tune per model")
     parser.add_argument("--seed", type=int, default=42, help="Fixed random seed")
     parser.add_argument("--speedup-threshold", type=float, default=DEFAULT_SPEEDUP_THRESHOLD,
@@ -41,14 +46,26 @@ def main():
     parser.add_argument("--db", type=str, default="pgc_autotuner.db", help="SQLite DB path")
     args = parser.parse_args()
 
+    if args.dry_run:
+        print(f"[DRY-RUN] model={args.model} all_models={args.all_models} strategy={args.strategy} "
+              f"budget={args.budget} budget_seconds={args.budget_seconds} R={args.expected_executions} "
+              f"research={args.research}")
+        return
+
     torch.manual_seed(args.seed)
     root = Path(__file__).resolve().parents[1]
-    results_dir = root / "results"
+    if args.research:
+        run_id = f"pipeline_{uuid.uuid4().hex[:8]}"
+        results_dir = root / "results" / "research" / run_id
+        db_path = results_dir / "research.db"
+    else:
+        results_dir = root / "results"
+        db_path = root / args.db
     workloads_dir = results_dir / "workloads"
     tuning_dir = results_dir / "tuning"
     e2e_dir = results_dir / "end_to_end"
 
-    kb = KnowledgeBase(str(root / args.db))
+    kb = KnowledgeBase(str(db_path))
     use_cuda = torch.cuda.is_available()
     gpu_count = torch.cuda.device_count() if use_cuda else 0
     gpus = [collect_gpu_hardware_info(i) for i in range(max(1, gpu_count))]
@@ -109,9 +126,10 @@ def main():
                 from schemas.experiment_schema import FallbackDecisionRecord
                 decisions.append(FallbackDecisionRecord(**best_dec))
             else:
+                strat_to_run = "bayesian" if args.strategy == "hybrid" else args.strategy
                 _, summ, dec = tune_workload_operator(
                     rec,
-                    strategy=args.strategy,
+                    strategy=strat_to_run,
                     budget=args.budget,
                     seed=args.seed,
                     speedup_threshold=args.speedup_threshold,
