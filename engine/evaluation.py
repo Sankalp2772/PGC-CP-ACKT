@@ -13,7 +13,7 @@ import torch
 import torch.nn as nn
 
 from db.knowledge_base import KnowledgeBase
-from engine.model_patcher import TunedLayerNorm, TunedLinear
+from engine.model_patcher import ReversiblePatcher, TunedLayerNorm, TunedLinear
 from profiler.baseline_profiler import benchmark_callable, collect_gpu_hardware_info
 from profiler.model_workload_extractor import load_supported_model
 from schemas.experiment_schema import (
@@ -77,12 +77,14 @@ def apply_selective_patching(
     sample_inputs: Any,
     decisions: List[FallbackDecisionRecord],
     dtype: torch.dtype = torch.float16,
+    patcher: Optional[ReversiblePatcher] = None,
 ) -> Tuple[int, int]:
     """
     Patch only modules whose (operator_type, M, N, K) has selected_custom_kernel=True.
+    Refuses to patch if model is in training mode.
     Returns: (patched_count, fallback_count)
     """
-    if not torch.cuda.is_available():
+    if not torch.cuda.is_available() or model.training:
         return 0, len(decisions)
 
     decision_map: Dict[Tuple[str, int, int, int], FallbackDecisionRecord] = {}
@@ -103,7 +105,7 @@ def apply_selective_patching(
                     layer_shapes[n] = ("GEMM", M, int(m.out_features), K)
                 return fn
             hooks.append(mod.register_forward_hook(make_lin(name)))
-        elif isinstance(mod, nn.LayerNorm):
+        elif isinstance(mod, nn.LayerNorm) and mod.weight is not None and mod.bias is not None:
             def make_ln(n):
                 def fn(m, inp, out):
                     x = inp[0]
@@ -113,13 +115,16 @@ def apply_selective_patching(
                 return fn
             hooks.append(mod.register_forward_hook(make_ln(name)))
 
-    with torch.no_grad():
-        _ = model(**sample_inputs) if isinstance(sample_inputs, dict) else model(sample_inputs)
-    for h in hooks:
-        h.remove()
+    try:
+        with torch.no_grad():
+            _ = model(**sample_inputs) if isinstance(sample_inputs, dict) else model(sample_inputs)
+    finally:
+        for h in hooks:
+            h.remove()
 
     patched = 0
     fallbacks = 0
+    active_patcher = patcher or ReversiblePatcher()
     for full_name, key in layer_shapes.items():
         dec = decision_map.get(key)
         if dec is None or not dec.selected_custom_kernel or not dec.selected_config:
@@ -134,10 +139,10 @@ def apply_selective_patching(
         orig_mod = getattr(parent, attr)
 
         if isinstance(orig_mod, nn.Linear) and key[0] == "GEMM":
-            setattr(parent, attr, TunedLinear(orig_mod, dec.selected_config).to("cuda", dtype=dtype))
+            active_patcher.patch_module(model, full_name, TunedLinear(orig_mod, dec.selected_config).to("cuda", dtype=dtype))
             patched += 1
         elif isinstance(orig_mod, nn.LayerNorm) and key[0] == "LayerNorm":
-            setattr(parent, attr, TunedLayerNorm(orig_mod, dec.selected_config).to("cuda", dtype=dtype))
+            active_patcher.patch_module(model, full_name, TunedLayerNorm(orig_mod, dec.selected_config).to("cuda", dtype=dtype))
             patched += 1
         else:
             fallbacks += 1
@@ -208,11 +213,26 @@ def evaluate_end_to_end_model(
     ref_tensor = _extract_primary_tensor(run_forward()).detach().clone()
     base_stats = benchmark_callable(run_forward, device=device, warmup_iters=6, bench_iters=bench_iters)
 
-    patched_count, fallback_count = apply_selective_patching(model, sample_inputs, decisions, dtype=dtype)
+    patcher = ReversiblePatcher()
+    patched_count, fallback_count = apply_selective_patching(model, sample_inputs, decisions, dtype=dtype, patcher=patcher)
 
     tuned_tensor = _extract_primary_tensor(run_forward()).detach().clone()
     num_err = float((ref_tensor.float() - tuned_tensor.float()).abs().max().item())
     tuned_stats = benchmark_callable(run_forward, device=device, warmup_iters=6, bench_iters=bench_iters)
+
+    # Model-level regression gate: revert to baseline if patched model is slower than baseline
+    model_gate_margin = 1.005
+    observed_speedup = base_stats["median_ms"] / max(tuned_stats["median_ms"], 1e-9)
+    reverted = False
+    if patched_count > 0 and (observed_speedup < model_gate_margin or not math.isfinite(num_err)):
+        patcher.restore(model)
+        reverted = True
+        reverted_stats = benchmark_callable(run_forward, device=device, warmup_iters=6, bench_iters=bench_iters)
+        tuned_stats = reverted_stats
+        tuned_tensor = _extract_primary_tensor(run_forward()).detach().clone()
+        num_err = float((ref_tensor.float() - tuned_tensor.float()).abs().max().item())
+        fallback_count += patched_count
+        patched_count = 0
 
     # Task/output consistency metric (top-1 agreement for classification or cosine similarity for embeddings)
     if ref_tensor.ndim == 2 and ref_tensor.shape[-1] >= 10:

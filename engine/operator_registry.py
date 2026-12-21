@@ -84,6 +84,12 @@ class TunableOperator(ABC):
         ref = inputs["reference"]
         if out is None:
             return False, None, "null_output"
+        if out.shape != ref.shape:
+            return False, None, f"shape_mismatch:{tuple(out.shape)}!={tuple(ref.shape)}"
+        if out.device != ref.device:
+            return False, None, f"device_mismatch:{out.device}!={ref.device}"
+        if out.dtype != ref.dtype:
+            return False, None, f"dtype_mismatch:{out.dtype}!={ref.dtype}"
         if torch.isnan(out).any() or torch.isinf(out).any():
             return False, None, "nan_or_inf_output"
         diff = (out.float() - ref.float()).abs()

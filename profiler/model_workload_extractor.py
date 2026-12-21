@@ -18,15 +18,27 @@ from schemas.experiment_schema import ConvDetails, ExtractedOperatorRecord, utc_
 class LLaMAStyleMLP(nn.Module):
     """Lightweight LLaMA-style SwiGLU MLP block + RMSNorm-like LayerNorm for local workload extraction."""
 
-    def __init__(self, hidden_size: int = 1024, intermediate_size: int = 2816, num_layers: int = 2):
+    def __init__(
+        self,
+        hidden_size: int = 1024,
+        intermediate_size: int = 2816,
+        num_layers: int = 2,
+        device: Optional[str] = None,
+        dtype: Optional[torch.dtype] = None,
+    ):
         super().__init__()
+        kw = {}
+        if device is not None:
+            kw["device"] = device
+        if dtype is not None:
+            kw["dtype"] = dtype
         self.layers = nn.ModuleList([
             nn.ModuleDict({
-                "norm": nn.LayerNorm(hidden_size),
-                "gate_proj": nn.Linear(hidden_size, intermediate_size, bias=False),
-                "up_proj": nn.Linear(hidden_size, intermediate_size, bias=False),
+                "norm": nn.LayerNorm(hidden_size, **kw),
+                "gate_proj": nn.Linear(hidden_size, intermediate_size, bias=False, **kw),
+                "up_proj": nn.Linear(hidden_size, intermediate_size, bias=False, **kw),
                 "act": nn.SiLU(),
-                "down_proj": nn.Linear(intermediate_size, hidden_size, bias=False),
+                "down_proj": nn.Linear(intermediate_size, hidden_size, bias=False, **kw),
             })
             for _ in range(num_layers)
         ])
@@ -148,8 +160,8 @@ def load_supported_model(
 
     if key in ("llama_mlp", "llama-mlp", "llama"):
         bs = batch_size or 4
-        model = LLaMAStyleMLP(hidden_size=1024, intermediate_size=2816, num_layers=2).to(
-            device=run_device, dtype=run_dtype
+        model = LLaMAStyleMLP(
+            hidden_size=1024, intermediate_size=2816, num_layers=2, device=run_device, dtype=run_dtype
         ).eval()
         inputs = torch.randn((bs, seq_len, 1024), device=run_device, dtype=run_dtype)
         meta = {

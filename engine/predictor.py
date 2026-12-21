@@ -1,9 +1,20 @@
 ﻿import numpy as np
+import torch
 from collections import defaultdict
 from xgboost import XGBRegressor
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 
-def featurize_candidate(operator: str, M: int, N: int, K: int, cfg: Dict[str, Any], sm_count: int = 36) -> List[float]:
+
+def detect_sm_count(default: int = 16) -> int:
+    """Detect actual SM count on CUDA device 0 at runtime instead of hardcoding."""
+    if torch.cuda.is_available():
+        return int(torch.cuda.get_device_properties(0).multi_processor_count)
+    return default
+
+
+def featurize_candidate(operator: str, M: int, N: int, K: int, cfg: Dict[str, Any], sm_count: Optional[int] = None) -> List[float]:
+    if sm_count is None:
+        sm_count = detect_sm_count()
     warps = cfg["num_warps"]
     stages = cfg["num_stages"]
 
@@ -44,9 +55,9 @@ def featurize_candidate(operator: str, M: int, N: int, K: int, cfg: Dict[str, An
         ]
 
 class PerformancePredictor:
-    def __init__(self, operator: str = "GEMM", sm_count: int = 36):
+    def __init__(self, operator: str = "GEMM", sm_count: Optional[int] = None):
         self.operator = operator
-        self.sm_count = sm_count
+        self.sm_count = sm_count if sm_count is not None else detect_sm_count()
         self.model = XGBRegressor(
             n_estimators=200,
             max_depth=4,

@@ -287,20 +287,77 @@ class KnowledgeBase:
                 rec.latency_ms, rec.throughput_metric, int(rec.valid)
             ))
 
-    def fetch_all_valid(self, operator: str = "GEMM") -> List[Dict[str, Any]]:
-        cursor = self.conn.execute("""
-            SELECT M, N, K, dtype, config_json, latency_ms, throughput_metric
+    def fetch_all_valid(
+        self,
+        operator: str = "GEMM",
+        gpu_name: Optional[str] = None,
+        dtype: Optional[str] = None,
+        exclude_shape: Optional[tuple] = None,
+        exclude_simulation: bool = True,
+    ) -> List[Dict[str, Any]]:
+        """
+        Fetch valid tuning records with optional cohort/shape isolation filters
+        to prevent cross-GPU or held-out shape leakage.
+        """
+        # Prefer tuning_trials if populated for the requested cohort, else fall back to tuning_records
+        rows: List[Dict[str, Any]] = []
+        has_trials = self.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tuning_trials'"
+        ).fetchone()
+        if has_trials:
+            query = """
+                SELECT w.M, w.N, w.K, w.dtype, t.configuration_json, t.median_latency_ms,
+                       t.throughput, t.gpu_name, t.simulation
+                FROM tuning_trials t
+                JOIN extracted_workloads w ON t.workload_id = w.workload_id
+                WHERE t.operator_type = ? AND t.validation_passed = 1 AND t.median_latency_ms IS NOT NULL
+            """
+            params: List[Any] = [operator]
+            if exclude_simulation:
+                query += " AND t.simulation = 0"
+            if gpu_name:
+                query += " AND t.gpu_name = ?"
+                params.append(gpu_name)
+            if dtype:
+                query += " AND w.dtype = ?"
+                params.append(dtype)
+            for r in self.conn.execute(query, params).fetchall():
+                shape = (int(r[0]), int(r[1]), int(r[2]))
+                if exclude_shape and shape == tuple(exclude_shape):
+                    continue
+                rows.append({
+                    "M": shape[0], "N": shape[1], "K": shape[2], "dtype": r[3],
+                    "config": json.loads(r[4]),
+                    "latency_ms": float(r[5]), "throughput": float(r[6]),
+                    "gpu_name": r[7],
+                })
+
+        if rows:
+            return rows
+
+        query_legacy = """
+            SELECT M, N, K, dtype, config_json, latency_ms, throughput_metric, gpu_name
             FROM tuning_records
             WHERE operator = ? AND valid = 1
-        """, (operator,))
-        return [
-            {
-                "M": r[0], "N": r[1], "K": r[2], "dtype": r[3],
+        """
+        params_leg: List[Any] = [operator]
+        if gpu_name:
+            query_legacy += " AND gpu_name = ?"
+            params_leg.append(gpu_name)
+        if dtype:
+            query_legacy += " AND dtype = ?"
+            params_leg.append(dtype)
+        for r in self.conn.execute(query_legacy, params_leg).fetchall():
+            shape = (int(r[0]), int(r[1]), int(r[2]))
+            if exclude_shape and shape == tuple(exclude_shape):
+                continue
+            rows.append({
+                "M": shape[0], "N": shape[1], "K": shape[2], "dtype": r[3],
                 "config": json.loads(r[4]),
-                "latency_ms": r[5], "throughput": r[6]
-            }
-            for r in cursor.fetchall()
-        ]
+                "latency_ms": float(r[5]), "throughput": float(r[6]),
+                "gpu_name": r[7],
+            })
+        return rows
 
     def get_best_config(self, operator: str, M: int, N: int, K: int) -> Optional[Dict[str, Any]]:
         cursor = self.conn.execute("""

@@ -111,6 +111,38 @@ def patch_model_with_tuned_kernels(
     return patched_count
 
 
+class ReversiblePatcher:
+    """
+    Inference-only reversible module patcher.
+    Preserves original module references by exact module path, refuses training mode,
+    and restores original modules cleanly on regression or error.
+    """
+
+    def __init__(self):
+        self.originals: Dict[str, tuple[nn.Module, str, nn.Module]] = {}
+
+    def patch_module(self, model: nn.Module, module_path: str, replacement: nn.Module) -> None:
+        if model.training:
+            raise RuntimeError("ReversiblePatcher only supports inference mode (model.eval()).")
+        parts = module_path.split(".")
+        parent = model
+        for p in parts[:-1]:
+            parent = getattr(parent, p)
+        attr = parts[-1]
+        orig_mod = getattr(parent, attr)
+        if module_path not in self.originals:
+            self.originals[module_path] = (parent, attr, orig_mod)
+        setattr(parent, attr, replacement)
+
+    def restore(self, model: Optional[nn.Module] = None) -> int:
+        restored = 0
+        for module_path, (parent, attr, orig_mod) in list(self.originals.items()):
+            setattr(parent, attr, orig_mod)
+            restored += 1
+        self.originals.clear()
+        return restored
+
+
 class CUDAGraphWrapper:
     """Captures a patched PyTorch model forward pass into a CUDA Graph to eliminate Python launch overhead."""
 

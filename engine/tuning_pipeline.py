@@ -97,6 +97,40 @@ def tune_workload_operator(
         max_smem_bytes=hw.shared_memory_limit_bytes or None,
     )
 
+    requested_strategy = strategy.lower()
+    executed_strategy = requested_strategy
+    strategy_fallback_reason: Optional[str] = None
+    training_row_count = 0
+    training_device_cohort: Optional[str] = None
+    split_id: Optional[str] = None
+
+    # Auto-train cohort-isolated surrogate when requested_strategy is xgboost or neural_ranker and no surrogate passed
+    if requested_strategy in ("xgboost", "ml_guided", "neural_ranker", "neural_ranked"):
+        if surrogate is None and kb is not None:
+            hist = kb.fetch_all_valid(
+                workload.operator_type,
+                gpu_name=hw.gpu_name,
+                dtype=workload.dtype,
+                exclude_shape=(workload.M, workload.N, workload.K),
+                exclude_simulation=True,
+            )
+            training_row_count = len(hist)
+            training_device_cohort = hw.gpu_name
+            split_id = f"excl_{workload.M}x{workload.N}x{workload.K}"
+            if len(hist) >= 15:
+                if requested_strategy in ("xgboost", "ml_guided"):
+                    surrogate = PerformancePredictor(workload.operator_type, sm_count=hw.sm_count or 16)
+                    surrogate.fit(hist)
+                else:
+                    surrogate = NeuralRanker(workload.operator_type, epochs=40, seed=seed)
+                    surrogate.fit(hist)
+            else:
+                executed_strategy = "cold_start_random_fallback"
+                strategy_fallback_reason = f"insufficient_cohort_training_rows ({len(hist)} < 15)"
+        elif surrogate is None or not getattr(surrogate, "is_trained", False):
+            executed_strategy = "cold_start_random_fallback"
+            strategy_fallback_reason = "surrogate_untrained_or_missing"
+
     t_search_start = time.perf_counter()
     trials: List[TuningTrialRecord] = []
     best_idx: Optional[int] = None
@@ -142,7 +176,7 @@ def tune_workload_operator(
                 workload_id=workload.workload_id,
                 operator_type=workload.operator_type,
                 configuration=cfg,
-                search_strategy=strategy,
+                search_strategy=executed_strategy,
                 trial_index=t_idx,
                 compile_time_ms=res["compile_time_ms"],
                 validation_passed=ok,
@@ -195,7 +229,7 @@ def tune_workload_operator(
                 workload_id=workload.workload_id,
                 operator_type=workload.operator_type,
                 configuration=cfg,
-                search_strategy=strategy,
+                search_strategy=executed_strategy,
                 trial_index=t_idx,
                 compile_time_ms=res["compile_time_ms"],
                 validation_passed=ok,
@@ -280,7 +314,13 @@ def tune_workload_operator(
     summary = SearchStrategySummary(
         workload_id=workload.workload_id,
         operator_type=workload.operator_type,
-        strategy=strategy,
+        strategy=executed_strategy,
+        requested_strategy=requested_strategy,
+        executed_strategy=executed_strategy,
+        strategy_fallback_reason=strategy_fallback_reason,
+        training_row_count=training_row_count,
+        training_device_cohort=training_device_cohort,
+        split_id=split_id,
         candidate_budget=budget,
         valid_trials=valid_count,
         failed_trials=failed_count,
@@ -319,13 +359,21 @@ def compare_search_strategies(
     summaries: List[SearchStrategySummary] = []
     decisions: List[FallbackDecisionRecord] = []
 
-    # Optional surrogates trained on existing DB history if available
+    # Optional surrogates trained ONLY on cohort-matched, shape-excluded history
+    from profiler.baseline_profiler import collect_gpu_hardware_info
+    hw = collect_gpu_hardware_info(0)
     xgb_pred = None
     nn_ranker = None
     if kb is not None:
-        hist = kb.fetch_all_valid(workload.operator_type)
+        hist = kb.fetch_all_valid(
+            workload.operator_type,
+            gpu_name=hw.gpu_name,
+            dtype=workload.dtype,
+            exclude_shape=(workload.M, workload.N, workload.K),
+            exclude_simulation=True,
+        )
         if len(hist) >= 15:
-            xgb_pred = PerformancePredictor(workload.operator_type)
+            xgb_pred = PerformancePredictor(workload.operator_type, sm_count=hw.sm_count or 16)
             xgb_pred.fit(hist)
             nn_ranker = NeuralRanker(workload.operator_type, epochs=40, seed=seed)
             nn_ranker.fit(hist)

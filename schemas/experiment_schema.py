@@ -123,6 +123,12 @@ class SearchStrategySummary(BaseModel):
     workload_id: str
     operator_type: str
     strategy: str
+    requested_strategy: Optional[str] = None
+    executed_strategy: Optional[str] = None
+    strategy_fallback_reason: Optional[str] = None
+    training_row_count: int = 0
+    training_device_cohort: Optional[str] = None
+    split_id: Optional[str] = None
     candidate_budget: int
     valid_trials: int
     failed_trials: int
