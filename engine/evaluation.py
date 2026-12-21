@@ -150,6 +150,200 @@ def apply_selective_patching(
     return patched, fallbacks
 
 
+def select_and_verify_model_replacements(
+    model: nn.Module,
+    selection_inputs: Any,
+    final_eval_inputs: Any,
+    decisions: List[FallbackDecisionRecord],
+    extracted_count: int = 0,
+    unsupported_count: int = 0,
+    dtype: torch.dtype = torch.float16,
+    model_margin: float = 1.005,
+    bench_iters: int = 12,
+    tuning_cost_s: float = 0.0,
+) -> Dict[str, Any]:
+    """
+    Model-aware per-module replacement selection with automatic rollback and fresh final evaluation.
+    Tests each proposed replacement in model context, keeps only if complete model improves by
+    `model_margin` and passes numerical checks, otherwise restores original module.
+    """
+    from engine.research_economics import compute_break_even_requests
+
+    if model.training:
+        raise RuntimeError("select_and_verify_model_replacements only supports inference mode (model.eval()).")
+
+    device = "cuda" if (torch.cuda.is_available() and next(model.parameters(), torch.tensor(0)).is_cuda) else "cpu"
+    patcher = ReversiblePatcher()
+
+    def _run_sel():
+        with torch.no_grad():
+            return model(**selection_inputs) if isinstance(selection_inputs, dict) else model(selection_inputs)
+
+    def _run_final():
+        with torch.no_grad():
+            return model(**final_eval_inputs) if isinstance(final_eval_inputs, dict) else model(final_eval_inputs)
+
+    ref_sel = _extract_primary_tensor(_run_sel()).detach().clone()
+    base_sel_stats = benchmark_callable(_run_sel, device=device, warmup_iters=4, bench_iters=bench_iters)
+    current_best_ms = base_sel_stats["median_ms"]
+
+    decision_map: Dict[Tuple[str, int, int, int], FallbackDecisionRecord] = {}
+    for d in decisions:
+        key = (d.operator_type, d.M, d.N, d.K)
+        if key not in decision_map or d.selected_custom_kernel:
+            decision_map[key] = d
+
+    # Discover candidate modules via hooks
+    layer_shapes: Dict[str, Tuple[str, int, int, int]] = {}
+    hooks = []
+    for name, mod in model.named_modules():
+        if isinstance(mod, nn.Linear):
+            def make_lin(n):
+                def fn(m, inp, out):
+                    x = inp[0]
+                    K = int(x.shape[-1])
+                    M = int(x.numel() // K)
+                    layer_shapes[n] = ("GEMM", M, int(m.out_features), K)
+                return fn
+            hooks.append(mod.register_forward_hook(make_lin(name)))
+        elif isinstance(mod, nn.LayerNorm) and mod.weight is not None and mod.bias is not None:
+            def make_ln(n):
+                def fn(m, inp, out):
+                    x = inp[0]
+                    N = int(x.shape[-1])
+                    M = int(x.numel() // N)
+                    layer_shapes[n] = ("LayerNorm", M, N, 1)
+                return fn
+            hooks.append(mod.register_forward_hook(make_ln(name)))
+
+    try:
+        _run_sel()
+    finally:
+        for h in hooks:
+            h.remove()
+
+    proposed = 0
+    kept = 0
+    rolled_back = 0
+    left_on_pytorch = 0
+    trace: List[Dict[str, Any]] = []
+
+    for full_name, key in layer_shapes.items():
+        dec = decision_map.get(key)
+        if dec is None or not dec.selected_custom_kernel or not dec.selected_config:
+            left_on_pytorch += 1
+            trace.append({
+                "module": full_name,
+                "operator_type": key[0],
+                "shape": list(key[1:]),
+                "original_impl": "PyTorch",
+                "proposed_kernel": None,
+                "decision": "retained_pytorch",
+                "reason": dec.decision_reason if dec else "not_selected",
+            })
+            continue
+
+        parts = full_name.split(".")
+        parent = model
+        for p in parts[:-1]:
+            parent = getattr(parent, p)
+        orig_mod = getattr(parent, parts[-1])
+
+        try:
+            if isinstance(orig_mod, nn.Linear) and key[0] == "GEMM":
+                rep = TunedLinear(orig_mod, dec.selected_config).to(device=device, dtype=dtype)
+            elif isinstance(orig_mod, nn.LayerNorm) and key[0] == "LayerNorm":
+                rep = TunedLayerNorm(orig_mod, dec.selected_config).to(device=device, dtype=dtype)
+            else:
+                left_on_pytorch += 1
+                continue
+        except Exception as exc:
+            left_on_pytorch += 1
+            trace.append({
+                "module": full_name, "operator_type": key[0], "shape": list(key[1:]),
+                "decision": "retained_pytorch", "reason": f"wrap_error:{exc}",
+            })
+            continue
+
+        proposed += 1
+        try:
+            patcher.patch_module(model, full_name, rep)
+            cand_out = _extract_primary_tensor(_run_sel()).detach().clone()
+            err = float((ref_sel.float() - cand_out.float()).abs().max().item())
+            if not math.isfinite(err) or err > 0.1:
+                raise ValueError(f"model_output_mismatch:{err}")
+            cand_stats = benchmark_callable(_run_sel, device=device, warmup_iters=4, bench_iters=bench_iters)
+            cand_ms = cand_stats["median_ms"]
+            if (current_best_ms / max(cand_ms, 1e-9)) >= model_margin:
+                current_best_ms = cand_ms
+                kept += 1
+                trace.append({
+                    "module": full_name,
+                    "operator_type": key[0],
+                    "shape": list(key[1:]),
+                    "original_impl": type(orig_mod).__name__,
+                    "proposed_kernel": f"Triton_{key[0]}",
+                    "numerical_error": err,
+                    "isolated_speedup": dec.custom_kernel_speedup,
+                    "model_latency_before_ms": base_sel_stats["median_ms"],
+                    "model_latency_after_ms": cand_ms,
+                    "decision": "kept",
+                    "reason": "model_improvement_confirmed",
+                })
+            else:
+                # Rollback single module
+                setattr(parent, parts[-1], orig_mod)
+                patcher.originals.pop(full_name, None)
+                rolled_back += 1
+                trace.append({
+                    "module": full_name,
+                    "operator_type": key[0],
+                    "shape": list(key[1:]),
+                    "original_impl": type(orig_mod).__name__,
+                    "proposed_kernel": f"Triton_{key[0]}",
+                    "numerical_error": err,
+                    "isolated_speedup": dec.custom_kernel_speedup,
+                    "model_latency_before_ms": current_best_ms,
+                    "model_latency_after_ms": cand_ms,
+                    "decision": "rolled_back",
+                    "reason": "model_level_regression_or_below_margin",
+                })
+        except Exception as exc:
+            setattr(parent, parts[-1], orig_mod)
+            patcher.originals.pop(full_name, None)
+            rolled_back += 1
+            trace.append({
+                "module": full_name, "operator_type": key[0], "shape": list(key[1:]),
+                "decision": "rolled_back", "reason": f"exception:{exc}",
+            })
+
+    # Fresh untouched final model evaluation
+    final_stats = benchmark_callable(_run_final, device=device, warmup_iters=4, bench_iters=bench_iters)
+    patcher.restore(model)
+    base_final_stats = benchmark_callable(_run_final, device=device, warmup_iters=4, bench_iters=bench_iters)
+
+    # Re-apply kept modules? Wait: we measured final_stats BEFORE restore, so final_stats is the deployed model!
+    be = compute_break_even_requests(tuning_cost_s, base_final_stats["median_ms"], final_stats["median_ms"])
+    return {
+        "counts": {
+            "operators_found": extracted_count,
+            "operators_considered_for_tuning": len(decisions),
+            "operators_successfully_tuned": sum(1 for d in decisions if d.custom_kernel_is_correct),
+            "proposed_replacements": proposed,
+            "replacements_kept": kept,
+            "replacements_rolled_back": rolled_back,
+            "operators_left_on_pytorch": left_on_pytorch,
+            "unsupported_operators": unsupported_count,
+        },
+        "baseline_final_ms": base_final_stats["median_ms"],
+        "deployed_final_ms": final_stats["median_ms"],
+        "final_speedup": base_final_stats["median_ms"] / max(final_stats["median_ms"], 1e-9),
+        "tuning_cost_s": tuning_cost_s,
+        "break_even_requests": be,
+        "trace": trace,
+    }
+
+
 def _extract_primary_tensor(out: Any) -> torch.Tensor:
     if isinstance(out, torch.Tensor):
         return out

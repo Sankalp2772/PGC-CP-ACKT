@@ -327,20 +327,25 @@ if tab_e2e.open:
 
 if tab_fallback.open:
     with tab_fallback:
-        st.subheader("Fallback Decisions")
+        st.subheader("Operator Decision Trace & Fallback Policy")
+        st.code(
+            "Workload → Candidate configurations → Correctness → Kernel timing → Complete replacement timing → Model confirmation → Kept or rolled back → Final model result",
+            language=None,
+        )
         data = _get_db_data()
         df = data["selected_kernels"] if data else pd.DataFrame()
         if df.empty:
             st.info("No fallback decision records yet.")
         else:
             df_disp = df.copy()
+            df_disp["Original implementation"] = "PyTorch / cuBLAS"
             df_disp["Decision"] = df_disp["selected_custom_kernel"].map(
                 lambda v: "custom kernel selected" if int(v) == 1 else "PyTorch/cuBLAS fallback selected"
             )
             st.dataframe(
-                df_disp[["operator_type", "layer_name", "M", "N", "K", "Decision",
+                df_disp[["operator_type", "layer_name", "M", "N", "K", "Original implementation", "Decision",
                          "decision_reason", "baseline_latency_ms", "custom_kernel_confirmed_latency_ms",
-                         "custom_kernel_speedup"]],
+                         "custom_kernel_speedup", "selected_config_json"]],
                 hide_index=True, width="stretch",
             )
 
